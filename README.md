@@ -5,25 +5,18 @@
 A typed TypeScript client for the Steve Fulfillment API v2 (niceshops 3PL). It wraps the OAuth2
 client-credentials flow, types every request and response from the vendored OpenAPI spec in `spec/`,
 and sends every call through one budget-aware transport (timeouts, retries, error typing, request
-counting). Published to GitHub Packages as `@vrsttl/steve-api-client`.
+counting). Published to npm as `@vrsttl/steve-api-client`.
 
 It is fetch-only and uses no Node built-ins, so the same build runs in Node 22+ and Cloudflare
 Workers. A test fails the build if `src/` ever imports one.
 
 ## Install
 
-GitHub Packages needs authentication even to install. Create a personal access token (classic)
-with `read:packages`, export it as `NODE_AUTH_TOKEN` (never commit it), and point the scope at the
-registry:
-
-```bash
-# .npmrc
-@vrsttl:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
-```
+From the public npm registry, no token or `.npmrc` needed:
 
 ```bash
 pnpm add @vrsttl/steve-api-client
+# or: npm install @vrsttl/steve-api-client
 ```
 
 ## Usage (Node 22+)
@@ -237,6 +230,31 @@ Generated output is committed; CI fails when `pnpm gen` produces a diff.
 changelog, with checksums in `spec/SHA256SUMS`. The weekly `spec-drift` workflow re-downloads them
 and opens a pull request when any checksum changes. Run it by hand with `workflow_dispatch`
 (`dry_run: true` only reports).
+
+## Releasing
+
+Releases are published to npm by `.github/workflows/release.yml` through npm trusted publishing
+(OIDC): no npm token is stored anywhere and no 2FA prompt is needed.
+
+1. Bump `version` in `package.json` in a pull request and merge it.
+2. Tag the merge commit and push the tag:
+
+   ```bash
+   git tag v0.1.2 && git push origin v0.1.2
+   ```
+
+The workflow installs, type-checks, tests and builds, then `scripts/check-release-version.mjs` stops
+the release when the tag and `package.json` disagree or when npm already has that version. Only
+`v*.*.*` tags trigger it.
+
+The first version has to be published by hand, because npm only accepts a trusted publisher for a
+package that already exists. From a clean checkout of the merged `main`:
+
+```bash
+pnpm install --frozen-lockfile && pnpm build
+npm publish --access public --otp=<code>
+npm exec --yes npm@latest -- trust github @vrsttl/steve-api-client --repo vrsttl/steve-api-client --file release.yml --allow-publish
+```
 
 ## License
 
