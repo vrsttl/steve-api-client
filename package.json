@@ -1,6 +1,6 @@
 {
   "name": "@vrsttl/steve-api-client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Unofficial typed TypeScript client for the niceshops Steve Fulfillment API v2",
   "license": "MIT",
   "type": "module",
@@ -40,7 +40,8 @@
     "LICENSE"
   ],
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
   },
   "dependencies": {
     "openapi-fetch": "^0.17.0"
