@@ -19,6 +19,10 @@ pnpm add @vrsttl/steve-api-client
 # or: npm install @vrsttl/steve-api-client
 ```
 
+Coming from the earlier GitHub Packages install? Remove the `@vrsttl:registry=` line and the
+`npm.pkg.github.com` auth token from your project `.npmrc`, otherwise the scope still resolves
+against GitHub Packages.
+
 ## Usage (Node 22+)
 
 ```ts
@@ -260,7 +264,10 @@ npm expires a trusted publisher that has not published anything within 48 hours 
 Its first successful tag-triggered release validates it for good. When no release is due that soon,
 create the trusted publisher only right before the next tag. When it has already expired, delete
 it under the package's Settings on npmjs.com, run the `trust` command again and push the tag
-within 48 hours.
+within 48 hours. When the tag was already pushed and its release run failed on the expired
+publisher, do not push the tag again (an unchanged remote tag starts no new run): recreate the
+publisher, then re-run the failed run with `gh run rerun <run-id> --failed` or the Re-run button
+on the Actions page. A re-run keeps the original tag.
 
 ## License
 
