@@ -1,0 +1,18 @@
+language: en-US
+reviews:
+  auto_review:
+    enabled: true
+    drafts: false
+  request_changes_workflow: true
+  high_level_summary: true
+  review_status: false
+  path_filters:
+    - "!spec/**"
+    - "!pnpm-lock.yaml"
+    - "!src/generated/**"
+    - "!test/contract/*.generated.ts"
+  path_instructions:
+    - path: "**/*.ts"
+      instructions: |
+        No em dashes in code, comments or docs; use commas, periods or parentheses.
+        Never log or echo credentials, OAuth client secrets or bearer tokens.

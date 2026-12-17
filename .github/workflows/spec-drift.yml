@@ -1,0 +1,79 @@
+name: Spec drift
+
+on:
+  schedule:
+    # Mondays 06:00 UTC
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only report drift, do not open a pull request'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: spec-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: Check Steve API spec drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download live spec and changelog
+        run: |
+          set -euo pipefail
+          PROD=https://fulfillment-api.steve.niceshops.com/v2/docs
+          SANDBOX=https://fulfillment-api.sandbox.steve.niceshops.com/v2/docs
+          curl -fsSL --retry 3 -o spec/openapi.json "$PROD/openapi.json"
+          curl -fsSL --retry 3 -o spec/openapi.sandbox.json "$SANDBOX/openapi.json"
+          curl -fsSL --retry 3 -o spec/changelog.md "$PROD/changelog.md"
+          # Reject a non-JSON body (maintenance page, HTML error) before comparing.
+          jq -e '.openapi and .paths' spec/openapi.json > /dev/null
+          jq -e '.openapi and .paths' spec/openapi.sandbox.json > /dev/null
+
+      - name: Compare checksums
+        id: compare
+        run: |
+          set -euo pipefail
+          cd spec
+          if sha256sum --quiet -c SHA256SUMS; then
+            echo "drift=false" >> "$GITHUB_OUTPUT"
+            echo "No drift: spec and changelog match SHA256SUMS." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "drift=true" >> "$GITHUB_OUTPUT"
+          sha256sum openapi.json openapi.sandbox.json changelog.md > SHA256SUMS
+          {
+            echo "## Drift detected"
+            echo
+            echo '```'
+            git diff --stat
+            echo '```'
+            echo
+            echo "Latest changelog entry: $(grep -m1 '^## \[' changelog.md)"
+            for f in openapi.json openapi.sandbox.json; do
+              echo "- $f: info.version $(jq -r .info.version "$f"), paths $(jq '.paths | length' "$f"), schemas $(jq '.components.schemas | length' "$f")"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open pull request
+        if: steps.compare.outputs.drift == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: chore/spec-drift
+          delete-branch: true
+          commit-message: 'chore(spec): sync Steve Fulfillment API spec with live'
+          title: 'chore(spec): Steve Fulfillment API spec drift'
+          body: |
+            The weekly spec-drift check found that the live Steve Fulfillment API spec or changelog
+            no longer matches `spec/SHA256SUMS`. This PR updates the vendored files and checksums.
+
+            Review the changelog diff and the OpenAPI changes before merging.
+          labels: spec-drift
