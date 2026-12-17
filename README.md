@@ -19,9 +19,9 @@ pnpm add @vrsttl/steve-api-client
 # or: npm install @vrsttl/steve-api-client
 ```
 
-Coming from the earlier GitHub Packages install? Remove the `@vrsttl:registry=` line and the
-`npm.pkg.github.com` auth token from your project `.npmrc`, otherwise the scope still resolves
-against GitHub Packages.
+Coming from the earlier GitHub Packages install? Remove every `@vrsttl:registry=` line, in the
+project `.npmrc` and in `~/.npmrc`, otherwise the scope still resolves against GitHub Packages.
+Keep the `npm.pkg.github.com` auth token only if other GitHub Packages scopes still need it.
 
 ## Usage (Node 22+)
 
