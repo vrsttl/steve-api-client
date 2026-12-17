@@ -256,6 +256,12 @@ npm publish --access public --otp=<code>
 npm exec --yes npm@latest -- trust github @vrsttl/steve-api-client --repo vrsttl/steve-api-client --file release.yml --allow-publish
 ```
 
+npm expires a trusted publisher that has not published anything within 48 hours of its creation.
+Its first successful tag-triggered release validates it for good. When no release is due that soon,
+create the trusted publisher only right before the next tag. When it has already expired, delete
+it under the package's Settings on npmjs.com, run the `trust` command again and push the tag
+within 48 hours.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
