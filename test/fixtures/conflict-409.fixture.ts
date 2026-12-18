@@ -2,7 +2,9 @@
  * Steve 409 bodies in the shapes seen in production and in the spec
  * (`errorResponse.errors[]`), keyed by scenario. Canonical code set:
  * ORDER_ALREADY_EXISTS, ORDER_ALREADY_CANCELED, ORDER_NOT_CANCELABLE,
- * ORDER_CANCELLATION_ALREADY_EXISTS.
+ * ORDER_CANCELLATION_ALREADY_EXISTS, and for cancelInboundDelivery
+ * INBOUND_DELIVERY_ALREADY_CANCELED, INBOUND_DELIVERY_NOT_CANCELABLE,
+ * AMBIGUOUS_INBOUND_DELIVERY.
  */
 
 export const cancelNotCancelableCode = { code: 'ORDER_NOT_CANCELABLE' }
@@ -16,6 +18,23 @@ export const alreadyCanceledErrorCode = { errorCode: 'ORDER_ALREADY_CANCELED' }
 export const alreadyCanceledErrorsArray = {
   errors: [{ code: 'ORDER_ALREADY_CANCELED', message: 'The order is already canceled', references: [] }],
 }
+export const inboundAlreadyCanceledCode = { code: 'INBOUND_DELIVERY_ALREADY_CANCELED' }
+export const inboundAlreadyCanceledErrorsArray = {
+  errors: [{ code: 'INBOUND_DELIVERY_ALREADY_CANCELED', message: 'The inbound delivery is already canceled.', references: [] }],
+}
+export const inboundNotCancelableCode = { code: 'INBOUND_DELIVERY_NOT_CANCELABLE' }
+export const inboundNotCancelableErrorsArray = {
+  errors: [{ code: 'INBOUND_DELIVERY_NOT_CANCELABLE', message: 'The inbound delivery could not be canceled.', references: [] }],
+}
+export const inboundAmbiguousCode = { code: 'AMBIGUOUS_INBOUND_DELIVERY' }
+export const inboundAmbiguousErrorsArray = {
+  errors: [{ code: 'AMBIGUOUS_INBOUND_DELIVERY', message: 'Multiple inbound deliveries were found.', references: [] }],
+}
+/** Ambiguity wins: an "already canceled" for one of several deliveries proves nothing. */
+export const inboundAmbiguousAndAlreadyCanceled = {
+  errors: [{ code: 'INBOUND_DELIVERY_ALREADY_CANCELED' }, { code: 'AMBIGUOUS_INBOUND_DELIVERY' }],
+}
+
 export const unrecognisedCode = { code: 'SOMETHING_UNEXPECTED' }
 export const emptyBody = {}
 
