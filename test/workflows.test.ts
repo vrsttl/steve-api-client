@@ -11,6 +11,7 @@ import { parse } from 'yaml'
 
 interface Step {
   name?: string
+  if?: string
   uses?: string
   run?: string
   with?: Record<string, unknown>
@@ -167,10 +168,14 @@ describe('spec-drift.yml', () => {
     expect(JSON.stringify(w.jobs.update)).not.toContain('STEVE_CI_BOT_PAT')
   })
 
-  it('fails loudly when fix mode produces no PR', () => {
-    const signal = w.jobs.publish.steps?.find((s) => s.name === 'Signal a fix run without a PR')
-    expect(signal?.run).toMatch(/gh issue comment/)
-    expect(signal?.run).toMatch(/exit 1/)
+  it('fails loudly when a validated repair ends without a PR, even when update failed', () => {
+    const job = w.jobs['fix-report']
+    expect(job.if).toMatch(/always\(\)/)
+    expect(job.if).toMatch(/needs\.update\.outputs\.valid == 'true'/)
+    expect(job.if).toMatch(/needs\.publish\.outputs\.pr == ''/)
+    expect(job.permissions).toEqual({ issues: 'write' })
+    expect(job.steps?.[0].run).toMatch(/gh issue comment/)
+    expect(job.steps?.[0].run).toMatch(/exit 1/)
   })
 
   it('updates only from main, on the commit detect compared against, and lets fix mode survive a failed detect', () => {
@@ -234,6 +239,26 @@ describe('review-loop.yml', () => {
     expect(c.group).toMatch(/^loop-pr-/)
     expect(c.queue).toBe('max')
     expect(c['cancel-in-progress']).toBe(false)
+  })
+
+  it('publishes nothing when Claude failed, and re-reads the PR before pushing and before posting', () => {
+    const names = (w.jobs.publish.steps ?? []).map((x) => x.name)
+    const stop = names.indexOf('Stop when Claude failed')
+    const before = names.indexOf('Check the PR is still open and not stopped (before pushing)')
+    const push = names.indexOf('Validate and push')
+    const again = names.indexOf('Check the PR is still open and not stopped (before posting)')
+    const post = names.indexOf('Post replies and comments, check progress')
+    expect([stop, before, push, again, post].every((i) => i >= 0)).toBe(true)
+    expect(stop < before && before < push && push < again && again < post).toBe(true)
+    expect(w.jobs.publish.steps?.[stop].if).toBe("env.CLAUDE != 'success'")
+  })
+
+  it('cleans Claude text before it is uploaded', () => {
+    for (const name of ['review-fix', 'ci-fix', 'conflict-fix']) {
+      const bundle = w.jobs[name].steps?.find((x) => x.name === "Bundle the commits and Claude's files")
+      expect(bundle?.run, name).toContain('stage-out.sh /tmp/loop-out')
+      expect(String(bundle?.env?.REDACT_VALUES), name).toContain('STEVE_SANDBOX_CLIENT_SECRET')
+    }
   })
 
   it('pushes and posts only from the trusted publish job', () => {
