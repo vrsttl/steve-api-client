@@ -198,9 +198,13 @@ export function main(argv, io) {
       if (!doc?.openapi || !doc?.paths) throw new Error(`${name} is not an OpenAPI document`)
     }
     live[name] = text
-    hashes[name] = createHash('sha256').update(text).digest('hex')
+    hashes[name] = createHash('sha256').update(io.readBytes(`${args['live-dir']}/${name}`)).digest('hex')
   }
-  const readChanges = (file) => (file && io.exists(file) ? JSON.parse(io.readFile(file)) : [])
+  // oasdiff can print nothing or `null` when only descriptions changed.
+  const readChanges = (file) => {
+    const text = file && io.exists(file) ? io.readFile(file).trim() : ''
+    return (text === '' ? null : JSON.parse(text)) ?? []
+  }
   const summary = summarize({
     changedFiles: changedFiles(io.readFile(`${args['spec-dir']}/SHA256SUMS`), hashes),
     oasdiff: { prod: readChanges(args['oasdiff-prod']), sandbox: readChanges(args['oasdiff-sandbox']) },
@@ -220,6 +224,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     process.exitCode = main(process.argv.slice(2), {
       readFile: (p) => readFileSync(p, 'utf8'),
+      readBytes: (p) => readFileSync(p),
       exists: (p) => existsSync(p),
       writeFile: (p, text) => writeFileSync(p, text),
       stdout: (line) => process.stdout.write(`${line}\n`),
