@@ -91,6 +91,15 @@ describe('the claude-fix action', () => {
     for (const rule of [
       'Bash(gh pr merge *)',
       'Bash(gh pr review *)',
+      'Bash(gh api *merge*)',
+      'Bash(gh api *-X*)',
+      'Bash(gh api *--method*)',
+      'Bash(gh api *mutation*)',
+      'Bash(gh api *query=@*)',
+      'Bash(gh api *reviews*)',
+      'Bash(gh api *resolveReviewThread*)',
+      'Bash(gh api *AutoMerge*)',
+      'Bash(git push *:main*)',
       'Bash(git push --force*)',
       'Bash(git tag *)',
       'Bash(gh release *)',
@@ -103,6 +112,12 @@ describe('the claude-fix action', () => {
     ]) {
       expect(settingsStep.run, rule).toContain(`"${rule}"`)
     }
+  })
+
+  it('limits gh api to repository paths and inline read-only GraphQL', () => {
+    expect(settingsStep.run).not.toContain('"Bash(gh api *)"')
+    expect(settingsStep.run).toContain('"Bash(gh api repos/*)"')
+    expect(settingsStep.run).toContain('"Bash(gh api graphql -f query=*)"')
   })
 
   it('passes only sandbox Steve variables to Claude', () => {
@@ -139,7 +154,23 @@ describe('spec-drift.yml', () => {
 
   it('refuses to push when Claude changed .github', () => {
     const steps = allSteps(w).map((s) => s.name)
-    expect(steps.indexOf('Reject workflow changes')).toBeLessThan(steps.indexOf('Push the branch'))
+    const reject = steps.indexOf('Reject workflow changes')
+    const push = steps.indexOf('Push the branch')
+    expect(reject).toBeGreaterThanOrEqual(0)
+    expect(push).toBeGreaterThanOrEqual(0)
+    expect(reject).toBeLessThan(push)
+  })
+
+  it('updates only from main, on the commit detect compared against, and lets fix mode survive a failed detect', () => {
+    expect(w.jobs.update.if).toMatch(/!cancelled\(\)/)
+    expect(w.jobs.update.if).toMatch(/github\.ref == 'refs\/heads\/main'/)
+    expect(w.jobs.update.if).toMatch(/needs\.detect\.result == 'success' && needs\.detect\.outputs\.drift == 'true'/)
+    const checkout = w.jobs.update.steps?.find((s) => s.uses?.startsWith('actions/checkout@'))
+    expect(checkout?.with?.ref).toBe('${{ github.sha }}')
+  })
+
+  it('repairs only an open contract-failure issue', () => {
+    expect(raw('spec-drift.yml')).toMatch(/index\("contract-failure"\) != null/)
   })
 
   it('checks out without persisted credentials, so Claude cannot push', () => {

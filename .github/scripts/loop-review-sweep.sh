@@ -75,8 +75,11 @@ if [ "$REVIEWED" -gt 0 ]; then
   echo "output: coderabbit_retrigger=reviewed"
   exit 0
 fi
-PUSHED=$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}" --jq '.commit.committer.date')
-if [ $(( NOW - $(to_epoch "$PUSHED") )) -lt 1800 ]; then
+# The commit date says when the commit was made, not when it reached the branch. The first
+# workflow run for the head (CI runs on every push) is when GitHub saw it.
+PUSHED=$(GH_TOKEN="$DISPATCH_TOKEN" gh api "repos/${GH_REPO}/actions/runs?head_sha=${HEAD_SHA}&per_page=100" \
+  --jq '[.workflow_runs[].created_at] | min // ""')
+if [ -z "$PUSHED" ] || [ $(( NOW - $(to_epoch "$PUSHED") )) -lt 1800 ]; then
   echo "Head ${HEAD_SHA} was pushed less than 30 minutes ago; CodeRabbit may still be reviewing"
   echo "output: coderabbit_retrigger=recent-push"
   exit 0

@@ -74,9 +74,12 @@ runs:
         ALLOW_GH: ${{ inputs.allow_gh }}
       run: |
         set -euo pipefail
+        # gh api: only paths under repos/ (reads, review replies, labels) and inline read-only
+        # GraphQL. No explicit method, no request body files, no mutations, nothing that merges,
+        # reviews, dispatches or moves refs. Branch protection on main is the backstop.
         BASE='["Bash(git *)","Bash(pnpm *)","Bash(ls *)","Bash(pwd *)","Bash(mkdir *)","Bash(cat *)","Bash(grep *)","Bash(find *)","Bash(head *)","Bash(tail *)","Bash(wc *)","Bash(diff *)","Bash(jq *)","Bash(sort *)","Bash(uniq *)","Bash(sed *)","Bash(awk *)","Bash(cp *)","Bash(mv *)","Bash(echo *)","Read","Glob","Grep","Edit","MultiEdit","Write","Edit(//tmp/**)","Write(//tmp/**)"]'
-        GH='["Bash(gh api *)","Bash(gh pr view *)","Bash(gh pr diff *)","Bash(gh pr checks *)","Bash(gh pr comment *)","Bash(gh run view *)","Bash(gh issue view *)"]'
-        DENY='["Bash(run_in_background:true)","Bash(git push --force*)","Bash(git push -f*)","Bash(git tag *)","Bash(git config *)","Bash(gh pr merge *)","Bash(gh pr review *)","Bash(gh pr close *)","Bash(gh pr create *)","Bash(gh pr edit *)","Bash(gh issue close *)","Bash(gh release *)","Bash(gh repo *)","Bash(gh secret *)","Bash(gh variable *)","Bash(gh workflow *)","Bash(gh auth *)","Bash(pnpm publish *)","Bash(pnpm dlx *)","Bash(npm *)","Bash(npx *)","Bash(curl *)","Bash(wget *)","Bash(node *)","Bash(python3 *)","Bash(env *)","Bash(printenv *)","WebFetch","WebSearch","Edit(.github/**)","Write(.github/**)","MultiEdit(.github/**)"]'
+        GH='["Bash(gh api repos/*)","Bash(gh api graphql -f query=*)","Bash(gh pr view *)","Bash(gh pr diff *)","Bash(gh pr checks *)","Bash(gh pr comment *)","Bash(gh run view *)","Bash(gh issue view *)"]'
+        DENY='["Bash(run_in_background:true)","Bash(git push --force*)","Bash(git push -f*)","Bash(git tag *)","Bash(git config *)","Bash(gh pr merge *)","Bash(gh api *-X*)","Bash(gh api *--method*)","Bash(gh api *--input*)","Bash(gh api *query=@*)","Bash(gh api graphql -F*)","Bash(gh api *mutation*)","Bash(gh api *merge*)","Bash(gh api *Merge*)","Bash(gh api *reviews*)","Bash(gh api *addPullRequestReview*)","Bash(gh api *resolveReviewThread*)","Bash(gh api *AutoMerge*)","Bash(gh api *dispatches*)","Bash(gh api *git/refs*)","Bash(git push * main*)","Bash(git push *:main*)","Bash(gh pr review *)","Bash(gh pr close *)","Bash(gh pr comment *coderabbitai resolve*)","Bash(gh pr comment *coderabbitai approve*)","Bash(gh pr create *)","Bash(gh pr edit *)","Bash(gh issue close *)","Bash(gh release *)","Bash(gh repo *)","Bash(gh secret *)","Bash(gh variable *)","Bash(gh workflow *)","Bash(gh auth *)","Bash(pnpm publish *)","Bash(pnpm dlx *)","Bash(npm *)","Bash(npx *)","Bash(curl *)","Bash(wget *)","Bash(node *)","Bash(python3 *)","Bash(env *)","Bash(printenv *)","WebFetch","WebSearch","Edit(.github/**)","Write(.github/**)","MultiEdit(.github/**)"]'
         if [ "$ALLOW_GH" = "true" ]; then
           ALLOW=$(jq -cn --argjson a "$BASE" --argjson b "$GH" '$a + $b')
         else
@@ -112,7 +115,7 @@ runs:
 
           **Never** merge, approve, tag, release or publish anything; never post `@coderabbitai resolve` or `@coderabbitai approve`; never change repository settings or secrets. The owner merges every PR and cuts every release.
 
-          **Steve.** Only the SANDBOX credentials exist in this run (`STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE`). Never print them and never call the production API. `pnpm contract:sandbox` (where it exists) runs the read-only sandbox contract test.
+          **Steve.** Only the SANDBOX credentials exist in this run (`STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE`). Never print them and never call the production API. `pnpm contract:sandbox` and `pnpm sandbox:roundtrip` (where they exist) run against the sandbox only.
 
           **TDD.** Behaviour changes follow red-green: commit the failing test alone (`test: ... (RED)`), then the implementation (`fix: ...` or `feat: ... (GREEN)`). Keep the coverage thresholds in `vitest.config.ts` green; never lower one. Test data with two or more literals of five lines or more goes into `test/fixtures/<feature>.fixture.ts`.
 

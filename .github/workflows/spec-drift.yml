@@ -124,9 +124,14 @@ jobs:
   update:
     name: Update the client (Claude)
     needs: detect
+    # Only from main, so the commit checked out below is the one detect compared against and the
+    # one the PR helper is read from. Fix mode runs even when detect failed (a contract repair
+    # needs no drift artifact); a spec sync still needs a successful detect.
     if: >-
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
       !(github.event_name == 'workflow_dispatch' && inputs.dry_run) &&
-      (needs.detect.outputs.drift == 'true' ||
+      ((needs.detect.result == 'success' && needs.detect.outputs.drift == 'true') ||
        (github.event_name == 'workflow_dispatch' && inputs.mode == 'fix'))
     runs-on: ubuntu-latest
     permissions:
@@ -146,9 +151,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "$MODE" = "fix" ] && ! [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
-            echo "::error::fix mode needs a numeric issue input"
-            exit 1
+          if [ "$MODE" = "fix" ]; then
+            if ! [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
+              echo "::error::fix mode needs a numeric issue input"
+              exit 1
+            fi
+            # Only an open contract-failure issue is a repair task (and gets a Closes reference).
+            VALID=$(gh issue view "$ISSUE" --json state,labels \
+              --jq '.state == "OPEN" and (.labels | map(.name) | index("contract-failure") != null)')
+            if [ "$VALID" != "true" ]; then
+              echo "::error::Issue #${ISSUE} is not an open contract-failure issue"
+              exit 1
+            fi
           fi
           # One bot PR at a time: an open spec-drift PR is already in the review loop.
           OPEN=$(gh pr list --state open --label spec-drift --json number --jq '.[0].number // empty')
@@ -168,7 +182,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.branch.outputs.skip == 'false'
         with:
-          ref: main
+          # The commit detect compared against (main at trigger time), not a newer main.
+          ref: ${{ github.sha }}
           fetch-depth: 0
           # Claude cannot push: the trusted step below pushes with the bot PAT.
           persist-credentials: false

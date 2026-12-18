@@ -82,17 +82,26 @@ describe('loop-guard.sh', () => {
     expect(outputs(r.out)).toMatchObject({ skip: 'true', reason: 'escalated' })
     expect(r.out).toContain('labels[]=needs-human-review')
     expect(r.out).toContain('review cycle budget exhausted (4/4)')
+    expect(r.out).toContain('remove `needs-human-review` and the `review-cycle-*` labels')
   })
 
   it('escalates when the combined budget is used up', () => {
     const r = run('loop-guard.sh', ['7'], guardCombinedCap)
     expect(outputs(r.out)).toMatchObject({ reason: 'escalated' })
     expect(r.out).toContain('combined cycle budget exhausted (9/9)')
+    expect(r.out).toContain('the `review-cycle-*`, `ci-cycle-*` and `sync-cycle-*` labels')
   })
 
   it('never merges, approves or touches auto-merge', () => {
-    for (const rules of [guardThreeReviews, guardBudgetUsed, guardCombinedCap]) {
+    const expected = [
+      [guardThreeReviews, { skip: 'false', reason: 'ok', cycle: '1' }],
+      [guardBudgetUsed, { skip: 'false', reason: 'ok', cycle: '1' }],
+      [guardCombinedCap, { skip: 'true', reason: 'escalated' }],
+    ] as const
+    for (const [rules, outcome] of expected) {
       const r = run('loop-guard.sh', ['7', '--increment', 'ci'], rules)
+      expect(r.status).toBe(0)
+      expect(outputs(r.out)).toMatchObject({ is_loop: 'true', ...outcome })
       expect(r.out).not.toMatch(/pr merge|--auto|--approve|pr review/)
     }
   })
@@ -133,6 +142,11 @@ describe('loop-review-sweep.sh', () => {
     expect(r.out).toContain("DRY_RUN: gh pr comment 7 --body '@coderabbitai review'")
   })
 
+  it('waits while no workflow run has seen the head yet', () => {
+    const r = run('loop-review-sweep.sh', ['7'], sweepRules({ threads: 0, reviewedHead: false, pushedAt: '' }), env)
+    expect(outputs(r.out).coderabbit_retrigger).toBe('recent-push')
+  })
+
   it('waits while the push is younger than 30 minutes', () => {
     const r = run('loop-review-sweep.sh', ['7'], sweepRules({ threads: 0, reviewedHead: false, pushedAt: '2026-12-18T09:45:00Z' }), env)
     expect(outputs(r.out).coderabbit_retrigger).toBe('recent-push')
@@ -158,6 +172,24 @@ describe('loop-review-sweep.sh', () => {
     const text = readFileSync(join(scripts, 'loop-review-sweep.sh'), 'utf8')
     expect(text).not.toMatch(/coderabbitai (resolve|approve)'/)
     expect(text).not.toMatch(/pr merge|pr review/)
+  })
+})
+
+describe('loop-recheck.sh', () => {
+  it('writes every actionable thread for the fix prompt and counts them', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'threads-'))
+    const out = join(dir, 'threads.jsonl')
+    const r = run('loop-recheck.sh', ['7', 'review'], sweepRules({ threads: 3, reviewedHead: true, pushedAt: '' }), { THREADS_OUT: out })
+    expect(outputs(r.out).work).toBe('true')
+    expect(readFileSync(out, 'utf8').trim().split('\n')).toHaveLength(3)
+    expect(r.calls[0]).toMatch(/^api graphql --paginate /)
+    expect(r.calls.join('\n')).toMatch(/reviewThreads\(first: 100, after: \$endCursor\)/)
+  })
+
+  it('refunds the cycle when nothing is left to do', () => {
+    const r = run('loop-recheck.sh', ['7', 'review', '2'], sweepRules({ threads: 0, reviewedHead: true, pushedAt: '' }))
+    expect(outputs(r.out).work).toBe('false')
+    expect(r.out).toContain('DRY_RUN: gh api -X DELETE repos/o/r/issues/7/labels/review-cycle-2')
   })
 })
 

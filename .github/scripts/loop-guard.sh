@@ -110,9 +110,15 @@ if has_label "needs-human-review"; then
 fi
 
 escalate() {
+  # $2: the cycle labels to remove as well when a budget ran out (removing only
+  # needs-human-review would escalate again on the next run).
+  local resume="Remove the \`needs-human-review\` label to resume it."
+  if [ -n "${2:-}" ]; then
+    resume="To give it a new budget, remove \`needs-human-review\` and the $2 labels."
+  fi
   echo "Escalating PR #${PR}: $1"
   mutate gh api --silent -X POST "repos/${GH_REPO}/issues/${PR}/labels" -f "labels[]=needs-human-review"
-  mutate gh pr comment "$PR" --body "The review loop stopped and needs a human: $1. Remove the \`needs-human-review\` label to resume it."
+  mutate gh pr comment "$PR" --body "The review loop stopped and needs a human: $1. ${resume}"
   emit skip true
   emit reason escalated
 }
@@ -133,7 +139,7 @@ TOTAL=$((REVIEW + CI + SYNC))
 echo "Budget used on PR #${PR}: review=${REVIEW}/4 ci=${CI}/3 sync=${SYNC}/2 total=${TOTAL}/${TOTAL_CAP}"
 
 if [ "$TOTAL" -ge "$TOTAL_CAP" ]; then
-  escalate "combined cycle budget exhausted (${TOTAL}/${TOTAL_CAP})"
+  escalate "combined cycle budget exhausted (${TOTAL}/${TOTAL_CAP})" "\`review-cycle-*\`, \`ci-cycle-*\` and \`sync-cycle-*\`"
   exit 0
 fi
 
@@ -141,7 +147,7 @@ if [ -n "$INCREMENT" ]; then
   CAP=$(cap_for "$INCREMENT")
   USED=$(count_cycles "$INCREMENT")
   if [ "$USED" -ge "$CAP" ]; then
-    escalate "${INCREMENT} cycle budget exhausted (${USED}/${CAP})"
+    escalate "${INCREMENT} cycle budget exhausted (${USED}/${CAP})" "\`${INCREMENT}-cycle-*\`"
     exit 0
   fi
   # One above the highest existing suffix, so a removed label in the middle is never re-added.

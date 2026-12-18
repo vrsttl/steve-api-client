@@ -58,7 +58,7 @@ interface SweepOptions {
 export function sweepRules(o: SweepOptions): GhRule[] {
   const run = { event: 'workflow_dispatch', display_title: 'Review loop review PR #7', pull_requests: [] }
   return [
-    { match: '^api graphql ', stdout: String(o.threads) },
+    { match: '^api graphql --paginate ', stdout: Array.from({ length: o.threads }, (_, i) => `{"comment_id":${i + 1}}\n`).join('') },
     { match: '^pr view 7 --json headRefName ', stdout: 'spec/v2026-12-18' },
     {
       match: '^api --paginate repos/o/r/actions/workflows/review-loop.yml/runs\\?status=queued',
@@ -72,7 +72,7 @@ export function sweepRules(o: SweepOptions): GhRule[] {
         { user: { login: 'coderabbitai[bot]' }, commit_id: o.reviewedHead ? HEAD : 'b'.repeat(40) },
       ]),
     },
-    { match: `^api repos/o/r/commits/${HEAD} `, stdout: o.pushedAt },
+    { match: `^api repos/o/r/actions/runs\\?head_sha=${HEAD}&per_page=100 `, stdout: o.pushedAt },
     {
       match: '^api --paginate repos/o/r/issues/comments\\?since=',
       stdout: JSON.stringify((o.retriggers ?? []).map((created_at) => ({ body: '@coderabbitai review', created_at }))),

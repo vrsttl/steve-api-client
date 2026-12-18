@@ -10,7 +10,8 @@
 # for event A. Fix jobs call this right before Claude: with no work left, pass the cycle the guard
 # consumed and its <counter>-cycle-<cycle> label is removed again (refund).
 #
-# Env: GH_REPO (owner/repo, required), GH_TOKEN, EXPECTED_SHA (ci only), DRY_RUN=1.
+# Env: GH_REPO (owner/repo, required), GH_TOKEN, EXPECTED_SHA (ci only), THREADS_OUT (review only:
+#      write the actionable threads as JSON lines to this file), DRY_RUN=1.
 # Output (to $GITHUB_OUTPUT when set, always echoed): work=true|false.
 set -euo pipefail
 
@@ -28,25 +29,36 @@ DRY_RUN="${DRY_RUN:-0}"
 WORK=false
 case "$KIND" in
   review)
+    # Every page of threads (cursor pagination), so thread 101 is never missed.
     # shellcheck disable=SC2016  # GraphQL variables, not shell expansions
-    N=$(gh api graphql -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F pr="$PR" -f query='
-      query($owner: String!, $name: String!, $pr: Int!) {
+    THREADS=$(gh api graphql --paginate -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F pr="$PR" -f query='
+      query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
         repository(owner: $owner, name: $name) {
           pullRequest(number: $pr) {
-            reviewThreads(first: 100) {
+            reviewThreads(first: 100, after: $endCursor) {
+              pageInfo { hasNextPage endCursor }
               nodes {
                 isResolved
-                opener: comments(first: 1) { nodes { author { login } } }
-                latest: comments(last: 1) { nodes { author { login } } }
+                path
+                line
+                opener: comments(first: 1) { nodes { databaseId author { login } body } }
+                latest: comments(last: 1) { nodes { author { login } body } }
               }
             }
           }
         }
-      }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[]
+      }' --jq '.data.repository.pullRequest.reviewThreads.nodes[]
                 | select(.isResolved | not)
                 | select((.opener.nodes[0].author.login // "") | startswith("coderabbitai"))
-                | select((.latest.nodes[0].author.login // "") | startswith("coderabbitai"))] | length')
+                | select((.latest.nodes[0].author.login // "") | startswith("coderabbitai"))
+                | {comment_id: .opener.nodes[0].databaseId, path, line,
+                   comment: .opener.nodes[0].body, latest: .latest.nodes[0].body} | @json')
+    N=$(grep -c . <<<"$THREADS" || true)
     echo "Unanswered unresolved CodeRabbit threads on PR #${PR}: ${N}"
+    # THREADS_OUT: one JSON object per actionable thread, for the review fix prompt.
+    if [ -n "${THREADS_OUT:-}" ]; then
+      grep . <<<"$THREADS" > "$THREADS_OUT" || true
+    fi
     [ "$N" != "0" ] && WORK=true
     COUNTER=review
     ;;
