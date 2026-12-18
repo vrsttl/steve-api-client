@@ -133,7 +133,8 @@ jobs:
           fi
           # Fix mode once per issue: skip when an earlier repair failed (fix-report labelled the
           # issue needs-human-review) or a fix branch for it already exists.
-          if gh issue view "$ISSUE" --json labels --jq '.labels[].name' | grep -qx needs-human-review; then
+          LABELS=$(gh issue view "$ISSUE" --json labels --jq '.labels[].name')
+          if grep -qx needs-human-review <<<"$LABELS"; then
             echo "An earlier repair of issue #${ISSUE} needs a human; not dispatching again"
             exit 0
           fi
