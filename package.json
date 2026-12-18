@@ -17,7 +17,8 @@
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated-types.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "contract:sandbox": "vitest run --config vitest.sandbox.config.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
