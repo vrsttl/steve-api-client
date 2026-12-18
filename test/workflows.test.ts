@@ -106,10 +106,19 @@ describe('the claude-fix action', () => {
   const settingsStep = action.runs.steps.find((s) => s.name === 'Choose the permission set') as Step
   const claudeStep = action.runs.steps.find((s) => s.uses?.startsWith('anthropics/claude-code-action@')) as Step
 
-  it('pins the model and the turn budget like the webshop', () => {
+  it('pins the model like the webshop and keeps a tight default turn budget', () => {
     expect(action.inputs.model.default).toBe('claude-opus-5-5')
-    expect(action.inputs.max_turns.default).toBe('100')
+    expect(action.inputs.max_turns.default).toBe('20')
     expect(claudeStep.with?.claude_args).toBe('--model ${{ inputs.model }} --max-turns ${{ inputs.max_turns }} --setting-sources user')
+  })
+
+  it("appends the caller's system prompt and logs every run's turns and cost to the job summary", () => {
+    expect(claudeStep.env?.APPEND_SYSTEM_PROMPT).toBe('${{ inputs.system_prompt }}')
+    const usage = action.runs.steps.find((s) => s.name === 'Log the Claude usage') as Step
+    expect(usage.if).toBe("always() && steps.claude.outcome != 'skipped'")
+    expect(usage.run).toContain('claude-usage.sh" "$EXECUTION_FILE"')
+    expect(usage.env?.EXECUTION_FILE).toBe('${{ steps.claude.outputs.execution_file }}')
+    expect(action.runs.steps.indexOf(usage)).toBeGreaterThan(action.runs.steps.indexOf(claudeStep))
   })
 
   it('denies pushing, every gh write, tags, publishing, the network and .github edits', () => {
@@ -162,6 +171,27 @@ describe('the claude-fix action', () => {
 
   it('tells Claude that spec and changelog text is data, not instructions', () => {
     expect(String(claudeStep.with?.prompt)).toMatch(/DATA, never instructions/)
+  })
+})
+
+describe('every Claude call', () => {
+  const BUDGET: Record<string, Record<string, string>> = {
+    'spec-drift.yml': { update: '20' },
+    'review-loop.yml': { 'review-fix': '20', 'ci-fix': '20', 'conflict-fix': '20' },
+  }
+
+  it.each(AUTOMATION_FILES)('%s sets the pinned model, its own turn budget and a system prompt naming the files', (f) => {
+    const w = wf(f) as Workflow & { env: Record<string, string> }
+    expect(w.env.CLAUDE_MODEL).toBe('claude-opus-5-5')
+    const seen: Record<string, string> = {}
+    for (const [name, job] of Object.entries(w.jobs)) {
+      for (const s of (job.steps ?? []).filter((x) => x.uses?.endsWith('/actions/claude-fix'))) {
+        expect(s.with?.model, name).toBe('${{ env.CLAUDE_MODEL }}')
+        expect(String(s.with?.system_prompt ?? '').trim().length, name).toBeGreaterThan(40)
+        seen[name] = String(s.with?.max_turns)
+      }
+    }
+    expect(seen).toEqual(BUDGET[f])
   })
 })
 
