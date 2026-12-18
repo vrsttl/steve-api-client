@@ -9,8 +9,9 @@
 // new field / enum or format / other, and lists the new changelog entries. Prints the step
 // outputs drift=, breaking= and docs_only= (one per line) for $GITHUB_OUTPUT.
 //
-// Everything that comes from the live spec is untrusted text: the markdown fences it and
-// neutralises @mentions, so it can neither break out of its block nor ping anyone.
+// Everything that comes from the live spec is untrusted text: changelog bodies are fenced, table
+// cells and code spans get no backtick and no raw HTML, and @mentions are neutralised, so it can
+// neither break out of its block nor ping anyone.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -131,8 +132,13 @@ function inert(text) {
   return String(text).replace(/@(?=\w)/g, '@​')
 }
 
+/** For table cells, list code spans and <summary>: no backtick to end a span, no raw HTML. */
 function cell(text) {
-  return inert(text).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ')
+  return inert(text)
+    .replace(/`/g, "'")
+    .replace(/</g, '&lt;')
+    .replace(/\|/g, '\\|')
+    .replace(/\s*\n\s*/g, ' ')
 }
 
 function fenceBody(text) {
@@ -196,6 +202,9 @@ export function main(argv, io) {
         doc = undefined
       }
       if (!doc?.openapi || !doc?.paths) throw new Error(`${name} is not an OpenAPI document`)
+    } else if (!/^## \[[^\]]+\]/m.test(text)) {
+      // An HTTP 200 maintenance page or an empty body must not count as drift.
+      throw new Error(`${name} has no "## [version]" entry`)
     }
     live[name] = text
     hashes[name] = createHash('sha256').update(io.readBytes(`${args['live-dir']}/${name}`)).digest('hex')
