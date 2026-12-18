@@ -109,7 +109,7 @@ describe('the claude-fix action', () => {
   it('pins the model and the turn budget like the webshop', () => {
     expect(action.inputs.model.default).toBe('claude-opus-5-5')
     expect(action.inputs.max_turns.default).toBe('100')
-    expect(claudeStep.with?.claude_args).toBe('--model ${{ inputs.model }} --max-turns ${{ inputs.max_turns }}')
+    expect(claudeStep.with?.claude_args).toBe('--model ${{ inputs.model }} --max-turns ${{ inputs.max_turns }} --setting-sources user')
   })
 
   it('denies pushing, every gh write, tags, publishing, the network and .github edits', () => {
@@ -139,6 +139,13 @@ describe('the claude-fix action', () => {
     for (const broad of ['"Bash(git *)"', '"Bash(pnpm *)"', '"Bash(gh api repos/*)"']) expect(settingsStep.run).not.toContain(broad)
     expect(settingsStep.run).toContain('"Bash(pnpm test*)"')
     expect(settingsStep.run).toContain('"Bash(git commit *)"')
+  })
+
+  it('loads only user settings and keeps Claude out of every settings file', () => {
+    expect(String(claudeStep.with?.claude_args)).toContain('--setting-sources user')
+    for (const rule of ['Edit(.claude/**)', 'Write(.claude/**)', 'Edit(~/.claude/**)', 'Write(~/.claude/**)']) {
+      expect(settingsStep.run, rule).toContain(`"${rule}"`)
+    }
   })
 
   it('isolates commands Claude runs from the Claude token (subprocess scrub with bubblewrap)', () => {
@@ -279,6 +286,20 @@ describe('review-loop.yml', () => {
     expect(steps.find((x) => x.name === 'Check the PR is still open and not stopped (before pushing)')?.if).toBe(
       "steps.asked.outputs.asked == 'false'",
     )
+  })
+
+  it('refunds the cycle when the head or the base moved before Claude started', () => {
+    const conflict = w.jobs['conflict-fix'].steps?.find((x) => x.name === 'Record the starting commit')
+    expect(conflict?.run).toContain('LIVE_BASE')
+    for (const name of ['review-fix', 'conflict-fix']) {
+      const rec = w.jobs[name].steps?.find((x) => x.name === 'Record the starting commit')
+      expect(rec?.run, name).toContain('labels/${REFUND_LABEL}')
+    }
+  })
+
+  it('reports a failure only for the head the run worked on or pushed', () => {
+    const handler = w.jobs.publish.steps?.find((x) => x.name === 'Handle failure')
+    expect(handler?.run).toContain('if [ "$NOW" != "$EXPECTED" ]; then')
   })
 
   it('treats a PR head that moved before Claude started as a race, not a failure', () => {
