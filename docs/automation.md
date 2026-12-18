@@ -24,7 +24,7 @@ The client tracks the live niceshops Steve spec without anyone watching it. Noth
 | Secret | Used by |
 |---|---|
 | `CLAUDE_CODE_OAUTH_TOKEN` | every Claude step (same kind as the webshop's) |
-| `STEVE_CI_BOT_PAT` | never passed to Claude. Used by the trusted publisher and guard jobs (pushes, PR creation, replies, labels, the CodeRabbit re-trigger) and, inside a Claude job, only by trusted steps that finish before Claude starts (the thread re-check, which may refund a cycle label) (so CI and CodeRabbit run on bot PRs), `repository_dispatch` to steve-mcp. Fine-grained, both steve repos: Contents, Pull requests, Issues read/write. Leave out the Workflows permission, so no bot push can change `.github/workflows/`. |
+| `STEVE_CI_BOT_PAT` | never passed to Claude. Used by the trusted publisher and guard jobs (pushes, PR creation, replies, labels, the CodeRabbit re-trigger) and, inside a Claude job, only by trusted steps that finish before Claude starts (the review, CI and conflict re-checks, which may refund a cycle label) (so CI and CodeRabbit run on bot PRs), `repository_dispatch` to steve-mcp. Fine-grained, both steve repos: Contents, Pull requests, Issues read/write. Leave out the Workflows permission, so no bot push can change `.github/workflows/`. |
 | `STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE` | contract test and Claude runs (sandbox only) |
 
 ## Manual runs

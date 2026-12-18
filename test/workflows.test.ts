@@ -250,7 +250,25 @@ describe('review-loop.yml', () => {
     const post = names.indexOf('Post replies and comments, check progress')
     expect([stop, before, push, again, post].every((i) => i >= 0)).toBe(true)
     expect(stop < before && before < push && push < again && again < post).toBe(true)
-    expect(w.jobs.publish.steps?.[stop].if).toBe("env.CLAUDE != 'success'")
+    expect(w.jobs.publish.steps?.[stop].if).toBe("steps.asked.outputs.asked == 'false' && env.CLAUDE != 'success'")
+  })
+
+  it("publishes nothing when Claude asks for a human, and escalates with Claude's reason", () => {
+    const steps = w.jobs.publish.steps ?? []
+    const asked = steps.find((x) => x.name === 'Escalate when Claude asked for a human')
+    expect(asked?.if).toBeUndefined()
+    expect(asked?.run).toContain('--escalate "Claude asked for a human: ')
+    expect(steps.find((x) => x.name === 'Check the PR is still open and not stopped (before pushing)')?.if).toBe(
+      "steps.asked.outputs.asked == 'false'",
+    )
+  })
+
+  it('treats a PR head that moved before Claude started as a race, not a failure', () => {
+    for (const name of ['review-fix', 'conflict-fix']) {
+      const job = w.jobs[name] as unknown as { outputs: Record<string, string>; steps: { name?: string; run?: string }[] }
+      expect(job.outputs.ran, name).toContain("steps.before.outputs.stale != 'true'")
+      expect(job.steps.find((x) => x.name === 'Record the starting commit')?.run, name).toContain('stale=true')
+    }
   })
 
   it('cleans Claude text before it is uploaded', () => {
