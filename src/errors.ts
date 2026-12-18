@@ -24,11 +24,15 @@ export type SteveValidationReason =
   | 'not_found'
   | 'invalid_parcel'
   | 'invalid_page_size'
-  // A cancel 409 whose body code is ORDER_NOT_CANCELABLE (already shipped) or
-  // ORDER_CANCELLATION_ALREADY_EXISTS (awaiting manual approval) is NOT an
-  // idempotent success; callers must not treat the order as cancelled.
+  // A cancel 409 whose body code is ORDER_NOT_CANCELABLE (already shipped),
+  // INBOUND_DELIVERY_NOT_CANCELABLE or ORDER_CANCELLATION_ALREADY_EXISTS
+  // (awaiting manual approval) is NOT an idempotent success; callers must not
+  // treat the order or inbound delivery as cancelled.
   | 'not_cancelable'
   | 'cancellation_pending'
+  // AMBIGUOUS_INBOUND_DELIVERY: the number matches several inbound deliveries,
+  // so Steve changed none of them.
+  | 'ambiguous_reference'
   // The API answered 3xx. API calls never follow a redirect: the bearer token
   // must not reach another URL.
   | 'unexpected_redirect'

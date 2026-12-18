@@ -19,6 +19,13 @@ import {
   createAlreadyExistsPlainText,
   createNonMatchingErrors,
   emptyBody,
+  inboundAlreadyCanceledCode,
+  inboundAlreadyCanceledErrorsArray,
+  inboundAmbiguousAndAlreadyCanceled,
+  inboundAmbiguousCode,
+  inboundAmbiguousErrorsArray,
+  inboundNotCancelableCode,
+  inboundNotCancelableErrorsArray,
   STREET,
   streetBody,
   unrecognisedCode,
@@ -1485,6 +1492,47 @@ describe('API requests: 409 body codes', () => {
     expect((err as SteveValidationError).reason).toBe('steve_4xx')
   })
 
+  const cancelInbound = () => req('POST', '/inbound-delivery/ID-0001/cancel')
+
+  it.each([
+    ['code=INBOUND_DELIVERY_ALREADY_CANCELED', inboundAlreadyCanceledCode, 'already_cancelled'],
+    ['errors[] INBOUND_DELIVERY_ALREADY_CANCELED', inboundAlreadyCanceledErrorsArray, 'already_cancelled'],
+    ['code=INBOUND_DELIVERY_NOT_CANCELABLE', inboundNotCancelableCode, 'not_cancelable'],
+    ['errors[] INBOUND_DELIVERY_NOT_CANCELABLE', inboundNotCancelableErrorsArray, 'not_cancelable'],
+    ['code=AMBIGUOUS_INBOUND_DELIVERY', inboundAmbiguousCode, 'ambiguous_reference'],
+    ['errors[] AMBIGUOUS_INBOUND_DELIVERY', inboundAmbiguousErrorsArray, 'ambiguous_reference'],
+    ['AMBIGUOUS_INBOUND_DELIVERY next to ALREADY_CANCELED', inboundAmbiguousAndAlreadyCanceled, 'ambiguous_reference'],
+    ['an order-cancel code', alreadyCanceledErrorsArray, 'steve_4xx'],
+    ['an unrecognised code', unrecognisedCode, 'steve_4xx'],
+    ['an empty body', emptyBody, 'steve_4xx'],
+  ])('inbound-delivery cancel 409 with %s -> %s', async (_label, body, reason) => {
+    const t = makeTransport()
+    const q = enqueueResponses([() => tokenResponse(), () => jsonResponse(body, { status: 409 })])
+    const err = await rejection(t.fetch(cancelInbound()))
+    expect(err).toBeInstanceOf(SteveValidationError)
+    expect((err as SteveValidationError).reason).toBe(reason)
+    expect((err as SteveValidationError).op).toBe('cancelInboundDelivery')
+    expect(q.count).toBe(2)
+  })
+
+  it.each([
+    ['a non-JSON body', 'Conflict'],
+    ['a non-JSON body naming a code', 'INBOUND_DELIVERY_ALREADY_CANCELED? no, still receiving'],
+    ['an empty text body', ''],
+  ])('inbound-delivery cancel 409 with %s -> steve_4xx', async (_label, text) => {
+    const t = makeTransport()
+    enqueueResponses([() => tokenResponse(), () => new Response(text, { status: 409 })])
+    const err = await rejection(t.fetch(cancelInbound()))
+    expect((err as SteveValidationError).reason).toBe('steve_4xx')
+  })
+
+  it('an inbound-delivery code on an order cancel stays steve_4xx', async () => {
+    const t = makeTransport()
+    enqueueResponses([() => tokenResponse(), () => jsonResponse(inboundAlreadyCanceledCode, { status: 409 })])
+    const err = await rejection(t.fetch(cancel()))
+    expect((err as SteveValidationError).reason).toBe('steve_4xx')
+  })
+
   it('a 409 on any other endpoint is steve_4xx even with a known code', async () => {
     const t = makeTransport()
     enqueueResponses([() => tokenResponse(), () => jsonResponse(createAlreadyExistsCode, { status: 409 })])
@@ -1504,6 +1552,35 @@ describe('logging', () => {
       'steve.request.idempotent_conflict',
       expect.objectContaining({ reason: 'already_cancelled', httpStatus: 409, attempts: 1 }),
     )
+  })
+
+  it('logs a confirmed INBOUND_DELIVERY_ALREADY_CANCELED cancel at warn, not error', async () => {
+    const logger = makeLogger()
+    const t = makeTransport({ logger })
+    enqueueResponses([() => tokenResponse(), () => jsonResponse(inboundAlreadyCanceledErrorsArray, { status: 409 })])
+    await rejection(t.fetch(req('POST', '/inbound-delivery/ID-1/cancel')))
+    expect(logger.error).not.toHaveBeenCalled()
+    expect(logger.warn).toHaveBeenCalledWith(
+      'steve.request.idempotent_conflict',
+      expect.objectContaining({ reason: 'already_cancelled', httpStatus: 409, attempts: 1 }),
+    )
+  })
+
+  it.each([
+    ['INBOUND_DELIVERY_NOT_CANCELABLE', inboundNotCancelableCode],
+    ['AMBIGUOUS_INBOUND_DELIVERY', inboundAmbiguousCode],
+    ['unrecognised code', unrecognisedCode],
+  ])('keeps error level for an inbound-delivery cancel 409 with %s', async (_label, body) => {
+    const logger = makeLogger()
+    const t = makeTransport({ logger })
+    enqueueResponses([() => tokenResponse(), () => jsonResponse(body, { status: 409 })])
+    await rejection(t.fetch(req('POST', '/inbound-delivery/ID-1/cancel')))
+    expect(logger.error).toHaveBeenCalledWith(
+      'steve.request.permanent_error',
+      expect.any(Error),
+      expect.objectContaining({ attempts: 1, op: 'cancelInboundDelivery', httpStatus: 409 }),
+    )
+    expect(logger.warn).not.toHaveBeenCalledWith('steve.request.idempotent_conflict', expect.anything())
   })
 
   it('logs a create ORDER_ALREADY_EXISTS at warn, not error', async () => {

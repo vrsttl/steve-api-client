@@ -677,24 +677,50 @@ async function throwForResponse(res: Response, op: string): Promise<never> {
 }
 
 /**
- * 409 by operation, codes as the spec documents them (errorResponse.errors[].code):
+ * Cancel 409 codes by operation, as the spec documents them
+ * (errorResponse.errors[].code), first match wins:
  *  - cancelOrder: ORDER_ALREADY_CANCELED -> already_cancelled,
  *    ORDER_NOT_CANCELABLE -> not_cancelable,
- *    ORDER_CANCELLATION_ALREADY_EXISTS -> cancellation_pending, read from a
- *    JSON body only. Anything else (unknown code, empty, non-JSON even when
- *    the text names a code, unparsed shape) -> steve_4xx: only the documented
- *    code proves the order is cancelled.
+ *    ORDER_CANCELLATION_ALREADY_EXISTS -> cancellation_pending.
+ *  - cancelInboundDelivery: AMBIGUOUS_INBOUND_DELIVERY -> ambiguous_reference
+ *    (checked first: an "already canceled" for one of several deliveries
+ *    proves nothing), INBOUND_DELIVERY_ALREADY_CANCELED -> already_cancelled,
+ *    INBOUND_DELIVERY_NOT_CANCELABLE -> not_cancelable.
+ */
+const CANCEL_CONFLICT_CODES: ReadonlyMap<string, ReadonlyArray<readonly [string, SteveValidationReason]>> = new Map([
+  [
+    'cancelOrder',
+    [
+      ['ORDER_ALREADY_CANCELED', 'already_cancelled'],
+      ['ORDER_NOT_CANCELABLE', 'not_cancelable'],
+      ['ORDER_CANCELLATION_ALREADY_EXISTS', 'cancellation_pending'],
+    ],
+  ],
+  [
+    'cancelInboundDelivery',
+    [
+      ['AMBIGUOUS_INBOUND_DELIVERY', 'ambiguous_reference'],
+      ['INBOUND_DELIVERY_ALREADY_CANCELED', 'already_cancelled'],
+      ['INBOUND_DELIVERY_NOT_CANCELABLE', 'not_cancelable'],
+    ],
+  ],
+])
+
+/**
+ * 409 by operation:
+ *  - a cancel (CANCEL_CONFLICT_CODES): the code is read from a JSON body
+ *    only. Anything else (unknown code, empty, non-JSON even when the text
+ *    names a code, unparsed shape) -> steve_4xx: only the documented code
+ *    proves the order or inbound delivery is cancelled.
  *  - postOrder with ORDER_ALREADY_EXISTS -> already_forwarded (Steve's
  *    idempotency signal for a repeated order number).
  *  - everything else -> steve_4xx.
  */
 function classifyConflict(op: string, body: unknown): SteveValidationReason {
-  if (op === 'cancelOrder') {
+  const cancelCodes = CANCEL_CONFLICT_CODES.get(op)
+  if (cancelCodes) {
     if (typeof body === 'string') return 'steve_4xx'
-    if (bodyHasErrorCode(body, 'ORDER_ALREADY_CANCELED')) return 'already_cancelled'
-    if (bodyHasErrorCode(body, 'ORDER_NOT_CANCELABLE')) return 'not_cancelable'
-    if (bodyHasErrorCode(body, 'ORDER_CANCELLATION_ALREADY_EXISTS')) return 'cancellation_pending'
-    return 'steve_4xx'
+    return cancelCodes.find(([code]) => bodyHasErrorCode(body, code))?.[1] ?? 'steve_4xx'
   }
   if (op === 'postOrder' && bodyHasErrorCode(body, 'ORDER_ALREADY_EXISTS')) return 'already_forwarded'
   return 'steve_4xx'
@@ -702,8 +728,9 @@ function classifyConflict(op: string, body: unknown): SteveValidationReason {
 
 /**
  * True when a 409 confirms the requested state already holds (logged at warn).
- * Both reasons come only from their documented code (ORDER_ALREADY_CANCELED,
- * ORDER_ALREADY_EXISTS); every other 409 stays at error level.
+ * Both reasons come only from their documented code (ORDER_ALREADY_CANCELED or
+ * INBOUND_DELIVERY_ALREADY_CANCELED, ORDER_ALREADY_EXISTS); every other 409
+ * stays at error level.
  */
 function isConfirmedIdempotentConflict(err: SteveValidationError): boolean {
   return err.reason === 'already_cancelled' || err.reason === 'already_forwarded'
