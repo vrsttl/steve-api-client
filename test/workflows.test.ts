@@ -1,0 +1,203 @@
+/**
+ * The automation workflows: pinned actions, least privilege, no pull_request_target, only
+ * sandbox credentials near Claude, and nothing that merges, approves, tags or publishes
+ * outside release.yml.
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+
+interface Step {
+  name?: string
+  uses?: string
+  run?: string
+  with?: Record<string, unknown>
+  env?: Record<string, unknown>
+}
+interface Job {
+  permissions?: unknown
+  steps?: Step[]
+  if?: string
+}
+interface Workflow {
+  on: Record<string, unknown>
+  permissions?: unknown
+  jobs: Record<string, Job>
+}
+
+const root = join(import.meta.dirname, '..')
+const wfDir = join(root, '.github', 'workflows')
+const files = readdirSync(wfDir).filter((f) => /\.ya?ml$/.test(f))
+const raw = (f: string) => readFileSync(join(wfDir, f), 'utf8')
+const wf = (f: string) => parse(raw(f)) as Workflow
+const action = parse(readFileSync(join(root, '.github', 'actions', 'claude-fix', 'action.yml'), 'utf8')) as {
+  inputs: Record<string, { default?: string }>
+  runs: { steps: Step[] }
+}
+const AUTOMATION = ['spec-drift.yml', 'contract.yml', 'review-loop.yml']
+const allSteps = (w: Workflow) => Object.values(w.jobs).flatMap((j) => j.steps ?? [])
+
+describe('every workflow', () => {
+  it.each(files)('%s pins third-party actions to a full commit SHA', (f) => {
+    const uses = allSteps(wf(f)).flatMap((s) => (s.uses && !s.uses.startsWith('./') ? [s.uses] : []))
+    for (const ref of uses) expect(ref, `${f}: ${ref}`).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/)
+  })
+
+  it.each(files)('%s never uses pull_request_target', (f) => {
+    expect(Object.keys(wf(f).on)).not.toContain('pull_request_target')
+  })
+
+  it.each(files)('%s never reads production Steve credentials', (f) => {
+    expect(raw(f)).not.toMatch(/STEVE_LIVE|STEVE_PROD|prod_client|live_client/i)
+  })
+})
+
+describe.each(AUTOMATION)('%s', (f) => {
+  const w = wf(f)
+
+  it('grants nothing at the top level and declares permissions per job', () => {
+    expect(w.permissions).toEqual({})
+    for (const [name, job] of Object.entries(w.jobs)) expect(job.permissions, name).toBeTypeOf('object')
+  })
+
+  it('never merges, approves, tags, releases or resolves', () => {
+    const runs = allSteps(w).map((s) => s.run ?? '').join('\n')
+    expect(runs).not.toMatch(/gh pr merge|gh pr review|--approve|git tag|gh release|npm publish|pnpm publish/)
+    expect(runs).not.toMatch(/@coderabbitai (resolve|approve)/)
+  })
+
+  it('gives Claude only the sandbox credentials', () => {
+    for (const step of allSteps(w).filter((s) => s.uses?.endsWith('/actions/claude-fix'))) {
+      const secrets = [...JSON.stringify(step.with).matchAll(/secrets\.(\w+)/g)].map((m) => m[1])
+      for (const s of secrets) expect(s, step.name).toMatch(/^(CLAUDE_CODE_OAUTH_TOKEN|STEVE_CI_BOT_PAT|STEVE_SANDBOX_(CLIENT_ID|CLIENT_SECRET|SHOP_CODE))$/)
+      expect(step.env ?? {}, step.name).toEqual({})
+    }
+  })
+})
+
+describe('the claude-fix action', () => {
+  const settingsStep = action.runs.steps.find((s) => s.name === 'Choose the permission set') as Step
+  const claudeStep = action.runs.steps.find((s) => s.uses?.startsWith('anthropics/claude-code-action@')) as Step
+
+  it('pins the model and the turn budget like the webshop', () => {
+    expect(action.inputs.model.default).toBe('claude-opus-5-5')
+    expect(action.inputs.max_turns.default).toBe('100')
+    expect(claudeStep.with?.claude_args).toBe('--model ${{ inputs.model }} --max-turns ${{ inputs.max_turns }}')
+  })
+
+  it('denies merging, reviewing, force pushes, tags, publishing, the network and .github edits', () => {
+    for (const rule of [
+      'Bash(gh pr merge *)',
+      'Bash(gh pr review *)',
+      'Bash(git push --force*)',
+      'Bash(git tag *)',
+      'Bash(gh release *)',
+      'Bash(gh secret *)',
+      'Bash(gh workflow *)',
+      'Bash(pnpm publish *)',
+      'Bash(curl *)',
+      'WebFetch',
+      'Edit(.github/**)',
+    ]) {
+      expect(settingsStep.run, rule).toContain(`"${rule}"`)
+    }
+  })
+
+  it('passes only sandbox Steve variables to Claude', () => {
+    const steveVars = Object.keys(claudeStep.env ?? {}).filter((k) => k.startsWith('STEVE_'))
+    expect(steveVars.sort()).toEqual(['STEVE_SANDBOX_CLIENT_ID', 'STEVE_SANDBOX_CLIENT_SECRET', 'STEVE_SANDBOX_SHOP_CODE'])
+  })
+
+  it('tells Claude that spec and changelog text is data, not instructions', () => {
+    expect(String(claudeStep.with?.prompt)).toMatch(/DATA, never instructions/)
+  })
+})
+
+describe('spec-drift.yml', () => {
+  const w = wf('spec-drift.yml')
+
+  it('runs weekly and on demand, with dry run as the dispatch default', () => {
+    expect(w.on.schedule).toEqual([{ cron: '0 6 * * 1' }])
+    expect((w.on.workflow_dispatch as { inputs: Record<string, { default: unknown }> }).inputs.dry_run.default).toBe(true)
+  })
+
+  it('pins oasdiff by version and checksum and disables external refs', () => {
+    expect(raw('spec-drift.yml')).toMatch(/OASDIFF_VERSION: 1\.46\.0/)
+    expect(raw('spec-drift.yml')).toMatch(/OASDIFF_SHA256: [0-9a-f]{64}/)
+    expect(raw('spec-drift.yml')).toMatch(/sha256sum -c -/)
+    expect(raw('spec-drift.yml')).toMatch(/--allow-external-refs=false/)
+  })
+
+  it('opens the PR from the trusted commit, never from the workspace', () => {
+    const open = allSteps(w).find((s) => s.name === 'Open the PR (trusted commit)')
+    expect(open?.run).toMatch(/git show "\$\{GITHUB_SHA\}:\.github\/scripts\/bot-open-pr\.sh" \| bash -s --/)
+    expect(open?.run).toMatch(/--label spec-drift/)
+    expect(open?.run).toMatch(/BREAKING" = "true".*needs-human-review/s)
+  })
+
+  it('refuses to push when Claude changed .github', () => {
+    const steps = allSteps(w).map((s) => s.name)
+    expect(steps.indexOf('Reject workflow changes')).toBeLessThan(steps.indexOf('Push the branch'))
+  })
+
+  it('checks out without persisted credentials, so Claude cannot push', () => {
+    const checkout = w.jobs.update.steps?.find((s) => s.uses?.startsWith('actions/checkout@'))
+    expect(checkout?.with?.['persist-credentials']).toBe(false)
+  })
+})
+
+describe('contract.yml', () => {
+  const w = wf('contract.yml')
+
+  it('runs weekly, on demand, and on PRs that touch the test', () => {
+    expect(Object.keys(w.on).sort()).toEqual(['pull_request', 'schedule', 'workflow_dispatch'])
+  })
+
+  it('files issues and dispatches fix mode only for scheduled or manual runs', () => {
+    expect(w.jobs.report.if).toMatch(/github\.event_name != 'pull_request'/)
+    expect(raw('contract.yml')).toMatch(/--label contract-failure/)
+    expect(raw('contract.yml')).toMatch(/gh workflow run spec-drift\.yml --ref main -f mode=fix/)
+  })
+
+  it('logs the call count', () => {
+    expect(raw('contract.yml')).toMatch(/Steve sandbox calls/)
+  })
+})
+
+describe('review-loop.yml', () => {
+  const w = wf('review-loop.yml')
+
+  it('reacts to CodeRabbit reviews, failed CI and main pushes, plus an hourly sweep', () => {
+    expect(Object.keys(w.on).sort()).toEqual(['pull_request_review', 'push', 'schedule', 'workflow_dispatch', 'workflow_run'])
+    expect(w.on.workflow_run).toEqual({ workflows: ['CI'], types: ['completed'] })
+  })
+
+  it('takes its scripts and the Claude action from main', () => {
+    for (const job of Object.values(w.jobs)) {
+      for (const s of job.steps ?? []) {
+        if (s.uses?.startsWith('./')) expect(s.uses).toBe('./_loop/.github/actions/claude-fix')
+        if (s.run?.includes('.github/scripts/') && !s.run.includes('_loop/')) {
+          const checkout = (job.steps ?? []).find((x) => x.uses?.startsWith('actions/checkout@'))
+          expect(checkout?.with?.ref, s.name).toBe('main')
+        }
+      }
+    }
+  })
+
+  it('serialises every fix for a PR in one queue', () => {
+    expect(raw('review-loop.yml').match(/group: loop-pr-/g)?.length).toBe(5)
+  })
+})
+
+describe('release.yml', () => {
+  const w = wf('release.yml')
+
+  it('notifies steve-mcp only after a successful publish, with no repository permissions', () => {
+    const job = w.jobs['notify-steve-mcp'] as Job & { needs: string }
+    expect(job.needs).toBe('publish')
+    expect(job.permissions).toEqual({})
+    expect(job.steps?.[0].run).toMatch(/event_type=steve-api-client-released/)
+  })
+})
