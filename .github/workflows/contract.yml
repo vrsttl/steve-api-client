@@ -132,7 +132,7 @@ jobs:
             ISSUE=$(grep -oE '[0-9]+$' <<<"$URL")
           fi
           # Fix mode once per issue: skip when a fix branch for it already exists.
-          if gh api "repos/${GH_REPO}/git/matching-refs/heads/spec/v" --jq '.[].ref' | grep -qE -- "-contract-${ISSUE}(-[0-9]+)?$"; then
+          if gh api --paginate "repos/${GH_REPO}/git/matching-refs/heads/spec/v" --jq '.[].ref' | grep -qE -- "-contract-${ISSUE}(-[0-9]+)?$"; then
             echo "A fix branch for issue #${ISSUE} already exists; not dispatching again"
             exit 0
           fi

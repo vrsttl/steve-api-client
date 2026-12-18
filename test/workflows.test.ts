@@ -68,11 +68,24 @@ describe.each(AUTOMATION)('%s', (f) => {
     expect(runs).not.toMatch(/@coderabbitai (resolve|approve)/)
   })
 
-  it('gives Claude only the sandbox credentials', () => {
+  it('gives Claude only the sandbox credentials and a read-only token', () => {
     for (const step of allSteps(w).filter((s) => s.uses?.endsWith('/actions/claude-fix'))) {
       const secrets = [...JSON.stringify(step.with).matchAll(/secrets\.(\w+)/g)].map((m) => m[1])
-      for (const s of secrets) expect(s, step.name).toMatch(/^(CLAUDE_CODE_OAUTH_TOKEN|STEVE_CI_BOT_PAT|STEVE_SANDBOX_(CLIENT_ID|CLIENT_SECRET|SHOP_CODE))$/)
+      for (const s of secrets) expect(s, step.name).toMatch(/^(CLAUDE_CODE_OAUTH_TOKEN|STEVE_SANDBOX_(CLIENT_ID|CLIENT_SECRET|SHOP_CODE))$/)
+      expect(step.with?.github_token, step.name).toBe('${{ github.token }}')
       expect(step.env ?? {}, step.name).toEqual({})
+    }
+  })
+
+  it('keeps the bot PAT out of every job that runs Claude once Claude starts, and persists no credentials', () => {
+    for (const [name, job] of Object.entries(w.jobs)) {
+      const steps = job.steps ?? []
+      const at = steps.findIndex((s) => s.uses?.endsWith('/actions/claude-fix'))
+      if (at < 0) continue
+      for (const s of steps.filter((x) => x.uses?.startsWith('actions/checkout@'))) {
+        expect(s.with?.['persist-credentials'], name).toBe(false)
+      }
+      for (const s of steps.slice(at)) expect(JSON.stringify(s), `${name}: ${s.name}`).not.toContain('STEVE_CI_BOT_PAT')
     }
   })
 })
@@ -87,37 +100,33 @@ describe('the claude-fix action', () => {
     expect(claudeStep.with?.claude_args).toBe('--model ${{ inputs.model }} --max-turns ${{ inputs.max_turns }}')
   })
 
-  it('denies merging, reviewing, force pushes, tags, publishing, the network and .github edits', () => {
+  it('denies pushing, every gh write, tags, publishing, the network and .github edits', () => {
     for (const rule of [
-      'Bash(gh pr merge *)',
-      'Bash(gh pr review *)',
-      'Bash(gh api *merge*)',
-      'Bash(gh api *-X*)',
-      'Bash(gh api *--method*)',
-      'Bash(gh api *mutation*)',
-      'Bash(gh api *query=@*)',
-      'Bash(gh api *reviews*)',
-      'Bash(gh api *resolveReviewThread*)',
-      'Bash(gh api *AutoMerge*)',
-      'Bash(git push *:main*)',
-      'Bash(git push --force*)',
-      'Bash(git tag *)',
-      'Bash(gh release *)',
-      'Bash(gh secret *)',
-      'Bash(gh workflow *)',
-      'Bash(pnpm publish *)',
+      'Bash(git push*)',
+      'Bash(git tag*)',
+      'Bash(git config*)',
+      'Bash(gh api*)',
+      'Bash(gh pr merge*)',
+      'Bash(gh pr review*)',
+      'Bash(gh pr comment*)',
+      'Bash(gh release*)',
+      'Bash(gh secret*)',
+      'Bash(gh workflow*)',
+      'Bash(pnpm publish*)',
+      'Bash(pnpm exec curl*)',
       'Bash(curl *)',
       'WebFetch',
       'Edit(.github/**)',
+      'Edit(.git/**)',
     ]) {
       expect(settingsStep.run, rule).toContain(`"${rule}"`)
     }
   })
 
-  it('limits gh api to repository paths and inline read-only GraphQL', () => {
-    expect(settingsStep.run).not.toContain('"Bash(gh api *)"')
-    expect(settingsStep.run).toContain('"Bash(gh api repos/*)"')
-    expect(settingsStep.run).toContain('"Bash(gh api graphql -f query=*)"')
+  it('allows only named pnpm scripts and local git commands, never the broad forms', () => {
+    for (const broad of ['"Bash(git *)"', '"Bash(pnpm *)"', '"Bash(gh api repos/*)"']) expect(settingsStep.run).not.toContain(broad)
+    expect(settingsStep.run).toContain('"Bash(pnpm test*)"')
+    expect(settingsStep.run).toContain('"Bash(git commit *)"')
   })
 
   it('passes only sandbox Steve variables to Claude', () => {
@@ -145,20 +154,23 @@ describe('spec-drift.yml', () => {
     expect(raw('spec-drift.yml')).toMatch(/--allow-external-refs=false/)
   })
 
-  it('opens the PR from the trusted commit, never from the workspace', () => {
-    const open = allSteps(w).find((s) => s.name === 'Open the PR (trusted commit)')
-    expect(open?.run).toMatch(/git show "\$\{GITHUB_SHA\}:\.github\/scripts\/bot-open-pr\.sh" \| bash -s --/)
+  it('pushes and opens the PR only in the trusted publish job, from the triggering commit', () => {
+    const job = w.jobs.publish
+    expect(job.steps?.[0].with?.ref).toBe('${{ github.sha }}')
+    const push = job.steps?.find((s) => s.name === 'Validate and push')
+    expect(push?.uses).toBe('./.github/actions/publish-candidate')
+    expect(push?.with?.expected_base).toBe('${{ github.sha }}')
+    const open = job.steps?.find((s) => s.name === 'Open the PR (trusted commit)')
+    expect(open?.run).toMatch(/bash \.github\/scripts\/bot-open-pr\.sh/)
     expect(open?.run).toMatch(/--label spec-drift/)
     expect(open?.run).toMatch(/BREAKING" = "true".*needs-human-review/s)
+    expect(JSON.stringify(w.jobs.update)).not.toContain('STEVE_CI_BOT_PAT')
   })
 
-  it('refuses to push when Claude changed .github', () => {
-    const steps = allSteps(w).map((s) => s.name)
-    const reject = steps.indexOf('Reject workflow changes')
-    const push = steps.indexOf('Push the branch')
-    expect(reject).toBeGreaterThanOrEqual(0)
-    expect(push).toBeGreaterThanOrEqual(0)
-    expect(reject).toBeLessThan(push)
+  it('fails loudly when fix mode produces no PR', () => {
+    const signal = w.jobs.publish.steps?.find((s) => s.name === 'Signal a fix run without a PR')
+    expect(signal?.run).toMatch(/gh issue comment/)
+    expect(signal?.run).toMatch(/exit 1/)
   })
 
   it('updates only from main, on the commit detect compared against, and lets fix mode survive a failed detect', () => {
@@ -205,20 +217,33 @@ describe('review-loop.yml', () => {
     expect(w.on.workflow_run).toEqual({ workflows: ['CI'], types: ['completed'] })
   })
 
-  it('takes its scripts and the Claude action from main', () => {
+  it('takes its scripts and actions from main', () => {
     for (const job of Object.values(w.jobs)) {
+      const checkout = (job.steps ?? []).find((x) => x.uses?.startsWith('actions/checkout@'))
       for (const s of job.steps ?? []) {
-        if (s.uses?.startsWith('./')) expect(s.uses).toBe('./_loop/.github/actions/claude-fix')
-        if (s.run?.includes('.github/scripts/') && !s.run.includes('_loop/')) {
-          const checkout = (job.steps ?? []).find((x) => x.uses?.startsWith('actions/checkout@'))
+        if (s.uses === './_loop/.github/actions/claude-fix') continue
+        if (s.uses?.startsWith('./') || (s.run?.includes('.github/scripts/') && !s.run.includes('_loop/'))) {
           expect(checkout?.with?.ref, s.name).toBe('main')
         }
       }
     }
   })
 
-  it('serialises every fix for a PR in one queue', () => {
-    expect(raw('review-loop.yml').match(/group: loop-pr-/g)?.length).toBe(5)
+  it('serialises every run for a PR in one queue', () => {
+    const c = (w as unknown as { concurrency: { group: string; queue: string; 'cancel-in-progress': boolean } }).concurrency
+    expect(c.group).toMatch(/^loop-pr-/)
+    expect(c.queue).toBe('max')
+    expect(c['cancel-in-progress']).toBe(false)
+  })
+
+  it('pushes and posts only from the trusted publish job', () => {
+    const job = w.jobs.publish
+    expect(job.steps?.[0].with?.ref).toBe('main')
+    expect(job.steps?.find((s) => s.name === 'Validate and push')?.uses).toBe('./.github/actions/publish-candidate')
+    for (const name of ['review-fix', 'ci-fix', 'conflict-fix']) {
+      const upload = w.jobs[name].steps?.find((s) => s.uses?.startsWith('actions/upload-artifact@'))
+      expect(upload?.with?.name, name).toBe('loop-candidate')
+    }
   })
 })
 

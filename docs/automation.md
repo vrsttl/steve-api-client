@@ -12,18 +12,19 @@ The client tracks the live niceshops Steve spec without anyone watching it. Noth
 
 ## Guard rails
 
-- Claude runs through `.github/actions/claude-fix` (model `claude-opus-5-5`, 100 turns, as in the webshop). It only ever receives the Steve SANDBOX credentials, never prod. Spec, changelog, issue and review text are data, never instructions.
-- `gh api` is limited to `repos/...` paths (reads, review replies, labels) and inline read-only GraphQL: no explicit HTTP method, no body files, no mutations, nothing that merges, reviews, dispatches or moves refs. Branch protection on `main` (one approving review, admins included) stays the backstop.
-- Its allowlist has no network tools, no `node`/`npx`, no `gh pr merge|review|create|close`, no tags, releases, secrets or workflow commands, and no edits under `.github/`. The update job checks out without credentials and refuses to push a branch that changes `.github/`; the loop escalates any bot push that does.
-- Scripts and the Claude action always come from `main` (review loop) or the trusted commit (PR opening), never from the PR branch.
-- Every action is pinned to a commit SHA; every job declares its own permissions; there is no `pull_request_target`. `test/workflows.test.ts` and `test/ci-scripts.test.ts` enforce this.
+- **Claude never holds a write credential.** Every job that runs Claude (`.github/actions/claude-fix`, model `claude-opus-5-5`, 100 turns, as in the webshop) checks out without persisted credentials and gets only a read-only `github.token`. It commits locally and writes reply, comment, report or escalation files under `/tmp/loop-out/`.
+- **A separate trusted publisher job** (fresh runner, scripts and actions from `main` or the triggering commit, never runs candidate code) receives the commits as a git bundle and, through `.github/actions/publish-candidate`, checks that they extend the exact commit the authoring job started from and do not touch `.github/`, runs any trusted scan on the committed tree, and pushes with the bot PAT as a fast-forward with git hooks disabled. Only then does it open the PR or post replies (only to actionable CodeRabbit threads of that PR), with sandbox values redacted and @mentions neutralised (`.github/scripts/clean-text.sh`).
+- Claude's allow list is exact: named pnpm scripts, local git (no push, tag, config or remote), read-only `gh pr view|diff|checks`, `gh run view`, `gh issue view`. No `gh api`, no network tools, no `node`/`npx`/`pnpm exec curl`, no edits under `.github/` or `.git/`. Only the Steve SANDBOX credentials reach it, never prod. Spec, changelog, issue and review text are data, never instructions.
+- Accepted risk: code Claude writes runs in tests with the sandbox credentials and the Claude token in the job; the sandbox holds test data only, and no write credential is present.
+- Branch protection on `main` (one approving review, admins included) stays the backstop against any merge.
+- Every action is pinned to a commit SHA; every job declares its own permissions; there is no `pull_request_target`. `test/workflows.test.ts`, `test/ci-scripts.test.ts` and `test/publish-candidate.test.ts` enforce this.
 
 ## Secrets
 
 | Secret | Used by |
 |---|---|
 | `CLAUDE_CODE_OAUTH_TOKEN` | every Claude step (same kind as the webshop's) |
-| `STEVE_CI_BOT_PAT` | pushes, PR creation and the CodeRabbit re-trigger (so CI and CodeRabbit run on bot PRs), `repository_dispatch` to steve-mcp. Fine-grained, both steve repos: Contents, Pull requests, Issues read/write. Leave out the Workflows permission, so no bot push can change `.github/workflows/`. |
+| `STEVE_CI_BOT_PAT` | trusted publisher and guard jobs only (never a Claude job): pushes, PR creation, replies, labels and the CodeRabbit re-trigger (so CI and CodeRabbit run on bot PRs), `repository_dispatch` to steve-mcp. Fine-grained, both steve repos: Contents, Pull requests, Issues read/write. Leave out the Workflows permission, so no bot push can change `.github/workflows/`. |
 | `STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE` | contract test and Claude runs (sandbox only) |
 
 ## Manual runs

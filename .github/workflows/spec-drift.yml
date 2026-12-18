@@ -142,8 +142,15 @@ jobs:
     env:
       MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'detect' }}
       ISSUE: ${{ inputs.issue }}
-      BREAKING: ${{ needs.detect.outputs.breaking }}
-      DRIFT: ${{ needs.detect.outputs.drift }}
+      # Drift counts only from a successful detect (fix mode can run after a failed one).
+      BREAKING: ${{ needs.detect.result == 'success' && needs.detect.outputs.breaking || 'false' }}
+      DRIFT: ${{ needs.detect.result == 'success' && needs.detect.outputs.drift || 'false' }}
+    outputs:
+      skip: ${{ steps.branch.outputs.skip }}
+      branch: ${{ steps.branch.outputs.name }}
+      claude: ${{ steps.claude.outcome }}
+      breaking: ${{ env.BREAKING }}
+      drift: ${{ env.DRIFT }}
     steps:
       - name: Validate inputs and pick the branch
         id: branch
@@ -185,11 +192,11 @@ jobs:
           # The commit detect compared against (main at trigger time), not a newer main.
           ref: ${{ github.sha }}
           fetch-depth: 0
-          # Claude cannot push: the trusted step below pushes with the bot PAT.
+          # Claude holds no write credential; the publish job pushes.
           persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.branch.outputs.skip == 'false' && needs.detect.outputs.drift == 'true'
+        if: steps.branch.outputs.skip == 'false' && env.DRIFT == 'true'
         with:
           name: spec-drift
           path: ${{ runner.temp }}/drift
@@ -278,43 +285,91 @@ jobs:
                A new or removed operation, a new 409 code, a new 404 meaning or a changed date format each needs a test.
             3. Fix mode: find why the sandbox contract test fails. Fix the client (TDD) when the client is wrong; change `test/sandbox/` only when the test is wrong about Steve's documented behaviour, and say why in the commit.
             4. Run `pnpm gen` (must leave no diff), `pnpm typecheck`, `pnpm test:coverage` and `pnpm build`; all green.
-            5. Commit on this branch with conventional messages. Do NOT push and do NOT open a PR; the workflow does both.
-            6. Write a short report to `/tmp/claude-report.md`: what changed and why, and anything a human must decide. It goes into the PR body.
+            5. Commit on this branch with conventional messages. The publish job pushes and opens the PR.
+            6. Write a short report to `/tmp/loop-out/report.md`: what changed and why, and anything a human must decide. It goes into the PR body.
 
-      - name: Reject workflow changes
-        if: steps.branch.outputs.skip == 'false'
-        env:
-          BASE: ${{ steps.sync.outputs.base }}
+      - name: Bundle the commits and the report
+        if: always() && steps.branch.outputs.skip == 'false'
         run: |
           set -euo pipefail
-          if [ -n "$(git status --porcelain -- .github)" ] || [ -n "$(git diff --name-only "$BASE"..HEAD -- .github)" ]; then
-            echo "::error::Claude changed .github/; refusing to push"
-            exit 1
-          fi
+          OUT="${RUNNER_TEMP}/candidate"
+          git show "${GITHUB_SHA}:.github/scripts/bundle-candidate.sh" | bash -s -- "$GITHUB_SHA" "$OUT"
+          mkdir -p "${OUT}/out"
+          if [ -f /tmp/loop-out/report.md ]; then cp /tmp/loop-out/report.md "${OUT}/out/report.md"; fi
 
-      - name: Push the branch
-        if: steps.branch.outputs.skip == 'false'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.branch.outputs.skip == 'false'
+        with:
+          name: spec-candidate
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Push and open the PR (trusted)
+    needs: [detect, update]
+    if: >-
+      !cancelled() && needs.update.result == 'success' && needs.update.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'detect' }}
+      ISSUE: ${{ inputs.issue }}
+      BRANCH: ${{ needs.update.outputs.branch }}
+      BREAKING: ${{ needs.update.outputs.breaking }}
+      DRIFT: ${{ needs.update.outputs.drift }}
+      CLAUDE_OUTCOME: ${{ needs.update.outputs.claude }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: spec-candidate
+          path: ${{ runner.temp }}/candidate
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.DRIFT == 'true'
+        with:
+          name: spec-drift
+          path: ${{ runner.temp }}/drift
+
+      - name: Check the bot PAT
         env:
           PAT: ${{ secrets.STEVE_CI_BOT_PAT }}
-          BRANCH: ${{ steps.branch.outputs.name }}
         run: |
-          set -euo pipefail
           if [ -z "$PAT" ]; then
             echo "::error::The STEVE_CI_BOT_PAT repository secret is not set; a PR opened with GITHUB_TOKEN would not run CI."
             exit 1
           fi
-          git push "https://x-access-token:${PAT}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${BRANCH}"
+
+      - name: Validate and push
+        id: push
+        uses: ./.github/actions/publish-candidate
+        with:
+          bundle_dir: ${{ runner.temp }}/candidate
+          expected_base: ${{ github.sha }}
+          branch: ${{ env.BRANCH }}
+          token: ${{ secrets.STEVE_CI_BOT_PAT }}
 
       - name: Open the PR (trusted commit)
-        if: steps.branch.outputs.skip == 'false'
+        id: open
+        if: steps.push.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
-          BRANCH: ${{ steps.branch.outputs.name }}
-          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REDACT_VALUES: |
+            ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
+            ${{ secrets.STEVE_SANDBOX_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           BODY="$RUNNER_TEMP/pr-body.md"
+          REPORT="$RUNNER_TEMP/candidate/out/report.md"
           {
             if [ "$MODE" = "fix" ]; then
               echo "Closes #${ISSUE} (weekly sandbox contract test failure)."
@@ -322,13 +377,11 @@ jobs:
               echo "The weekly spec-drift check found that the live Steve spec no longer matches \`spec/SHA256SUMS\`."
             fi
             echo
-            cat "$RUNNER_TEMP/task/summary.md"
-            echo
+            if [ -f "$RUNNER_TEMP/drift/summary.md" ]; then cat "$RUNNER_TEMP/drift/summary.md"; echo; fi
             echo "## What Claude changed"
             echo
-            if [ -s /tmp/claude-report.md ]; then
-              # Claude's text may quote the spec: neutralise @mentions.
-              sed -E 's/@([A-Za-z0-9_-])/@\xe2\x80\x8b\1/g' /tmp/claude-report.md
+            if [ -s "$REPORT" ]; then
+              bash .github/scripts/clean-text.sh "$REPORT" 40000
             else
               echo "No report. Claude step outcome: ${CLAUDE_OUTCOME}."
             fi
@@ -341,5 +394,15 @@ jobs:
           fi
           TITLE="chore(spec): follow the live Steve spec ($(date -u +%Y-%m-%d))"
           if [ "$MODE" = "fix" ]; then TITLE="fix: sandbox contract failure #${ISSUE}"; fi
-          git show "${GITHUB_SHA}:.github/scripts/bot-open-pr.sh" | bash -s -- \
-            --branch "$BRANCH" --title "$TITLE" --body-file "$BODY" "${LABELS[@]}"
+          bash .github/scripts/bot-open-pr.sh --branch "$BRANCH" --title "$TITLE" --body-file "$BODY" "${LABELS[@]}"
+
+      # A fix run that produced nothing must not end green and silent.
+      - name: Signal a fix run without a PR
+        if: always() && env.MODE == 'fix' && steps.open.outputs.pr == ''
+        env:
+          GH_TOKEN: ${{ secrets.STEVE_CI_BOT_PAT }}
+        run: |
+          gh issue comment "$ISSUE" --body "The automatic repair produced no PR (Claude: ${CLAUDE_OUTCOME}, push: ${{ steps.push.outcome }}). A human needs to look: ${RUN_URL}"
+          gh api --silent -X POST "repos/${GH_REPO}/issues/${ISSUE}/labels" -f "labels[]=needs-human-review"
+          echo "::error::Fix mode for issue #${ISSUE} produced no PR"
+          exit 1

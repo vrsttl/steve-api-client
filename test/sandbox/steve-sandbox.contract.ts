@@ -121,7 +121,7 @@ describe('Steve sandbox read contract', () => {
         },
       },
     })
-    ids.order = firstString(expectCollection(result, true), 'orderNumber')
+    ids.order = firstString(expectCollection(result), 'orderNumber')
   })
 
   it('GET /order applies the date-time filter (a future window is empty)', async () => {
@@ -130,14 +130,14 @@ describe('Steve sandbox read contract', () => {
         query: { 'filter[shopCode]': steve.shopCode, 'filter[orderDateFrom]': steveDateTime(FAR_FUTURE), page: 1, pageSize: 5 },
       },
     })
-    expect(expectCollection(result, true)).toEqual([])
+    expect(expectCollection(result)).toEqual([])
   })
 
   it('GET /order with the list filters orders tools send', async () => {
     const result = await steve.api.GET('/order', {
       params: { query: { 'filter[shopCode]': steve.shopCode, 'filter[status]': ORDER_STATUSES.join(','), 'filter[search]': 'pizza', page: 1, pageSize: 5 } },
     })
-    expectCollection(result, true)
+    expectCollection(result)
   })
 
   it('GET /order/{orderNumber}', async () => {
