@@ -115,7 +115,7 @@ runs:
 
           **Never** merge, approve, tag, release or publish anything; never post `@coderabbitai resolve` or `@coderabbitai approve`; never change repository settings or secrets. The owner merges every PR and cuts every release.
 
-          **Steve.** Only the SANDBOX credentials exist in this run (`STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE`). Never print them and never call the production API. `pnpm contract:sandbox` and `pnpm sandbox:roundtrip` (where they exist) run against the sandbox only.
+          **Steve.** Only the SANDBOX credentials exist in this run (`STEVE_SANDBOX_CLIENT_ID`, `STEVE_SANDBOX_CLIENT_SECRET`, `STEVE_SANDBOX_SHOP_CODE`). Never print them and never call the production API. `pnpm contract:sandbox` (where it exists) runs the read-only sandbox contract test.
 
           **TDD.** Behaviour changes follow red-green: commit the failing test alone (`test: ... (RED)`), then the implementation (`fix: ...` or `feat: ... (GREEN)`). Keep the coverage thresholds in `vitest.config.ts` green; never lower one. Test data with two or more literals of five lines or more goes into `test/fixtures/<feature>.fixture.ts`.
 
