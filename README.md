@@ -198,6 +198,10 @@ deliberately conservative:
 | `cancelOrder` | `ORDER_CANCELLATION_ALREADY_EXISTS` | `cancellation_pending` |
 | `cancelOrder` | `ORDER_ALREADY_CANCELED` | `already_cancelled` |
 | `cancelOrder` | other, empty, non-JSON | `steve_4xx` (not proof that the order is cancelled) |
+| `cancelInboundDelivery` | `AMBIGUOUS_INBOUND_DELIVERY` | `ambiguous_reference` (several deliveries share the number) |
+| `cancelInboundDelivery` | `INBOUND_DELIVERY_NOT_CANCELABLE` | `not_cancelable` |
+| `cancelInboundDelivery` | `INBOUND_DELIVERY_ALREADY_CANCELED` | `already_cancelled` |
+| `cancelInboundDelivery` | other, empty, non-JSON | `steve_4xx` (not proof that the delivery is cancelled) |
 | `postOrder` | `ORDER_ALREADY_EXISTS` | `already_forwarded` (Steve's idempotency signal) |
 | any other | any | `steve_4xx` |
 
@@ -248,7 +252,7 @@ Releases are published to npm by `.github/workflows/release.yml` through npm tru
 2. Tag the merge commit and push the tag:
 
    ```bash
-   git tag v0.1.2 && git push origin v0.1.2
+   git tag v0.1.3 && git push origin v0.1.3
    ```
 
 The workflow installs, type-checks, tests and builds, then `scripts/check-release-version.mjs` stops
