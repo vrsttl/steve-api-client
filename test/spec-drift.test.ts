@@ -176,7 +176,7 @@ describe('renderMarkdown', () => {
 })
 
 describe('main', () => {
-  function io(files: Record<string, string>) {
+  function io(files: Record<string, string>, bytes: Record<string, Buffer> = {}) {
     const written: Record<string, string> = {}
     const out: string[] = []
     return {
@@ -186,6 +186,11 @@ describe('main', () => {
         readFile: (p: string) => {
           if (!(p in files)) throw new Error(`ENOENT ${p}`)
           return files[p]
+        },
+        readBytes: (p: string) => {
+          if (p in bytes) return bytes[p]
+          if (!(p in files)) throw new Error(`ENOENT ${p}`)
+          return Buffer.from(files[p])
         },
         exists: (p: string) => p in files,
         writeFile: (p: string, text: string) => {
@@ -228,6 +233,37 @@ describe('main', () => {
     expect(main(['--spec-dir', 'pin', '--live-dir', 'live', '--json', 's.json'], run.io)).toBe(0)
     expect(run.out).toEqual(['drift=false', 'breaking=false', 'docs_only=false'])
     expect(JSON.parse(run.written['s.json']).drift).toBe(false)
+  })
+
+  it('hashes the downloaded bytes, so a non-UTF-8 byte does not fake a drift', () => {
+    const raw = Buffer.concat([Buffer.from(pinnedChangelog), Buffer.from([0xff])])
+    const run = io(
+      {
+        'pin/SHA256SUMS': `${sha(spec)}  openapi.json\n${sha(spec)}  openapi.sandbox.json\n${createHash('sha256').update(raw).digest('hex')}  changelog.md\n`,
+        'pin/changelog.md': pinnedChangelog,
+        'live/openapi.json': spec,
+        'live/openapi.sandbox.json': spec,
+        'live/changelog.md': raw.toString('utf8'),
+      },
+      { 'live/changelog.md': raw },
+    )
+    expect(main(['--spec-dir', 'pin', '--live-dir', 'live'], run.io)).toBe(0)
+    expect(run.out[0]).toBe('drift=false')
+  })
+
+  it('treats an empty or null oasdiff report as no API change (docs-only)', () => {
+    for (const report of ['', '  \n', 'null']) {
+      const run = io({
+        'pin/SHA256SUMS': `${sha(spec)}  openapi.json\n${sha(spec)}  openapi.sandbox.json\n${sha(pinnedChangelog)}  changelog.md\n`,
+        'pin/changelog.md': pinnedChangelog,
+        'live/openapi.json': spec,
+        'live/openapi.sandbox.json': spec,
+        'live/changelog.md': liveChangelog,
+        'prod.json': report,
+      })
+      expect(main(['--spec-dir', 'pin', '--live-dir', 'live', '--oasdiff-prod', 'prod.json'], run.io)).toBe(0)
+      expect(run.out).toEqual(['drift=true', 'breaking=false', 'docs_only=true'])
+    }
   })
 
   it('rejects a live spec that is not an OpenAPI document', () => {

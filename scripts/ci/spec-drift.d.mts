@@ -48,6 +48,8 @@ export interface SummarizeInput {
 
 export interface DriftIo {
   readFile(path: string): string
+  /** The raw bytes, for hashing exactly what was downloaded. */
+  readBytes(path: string): Uint8Array
   exists(path: string): boolean
   writeFile(path: string, text: string): void
   stdout(line: string): void
