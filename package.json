@@ -1,6 +1,6 @@
 {
   "name": "@vrsttl/steve-api-client",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Unofficial typed TypeScript client for the niceshops Steve Fulfillment API v2",
   "license": "MIT",
   "type": "module",

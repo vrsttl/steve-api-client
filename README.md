@@ -10,6 +10,10 @@ counting). Published to npm as `@vrsttl/steve-api-client`.
 It is fetch-only and uses no Node built-ins, so the same build runs in Node 22+ and Cloudflare
 Workers. A test fails the build if `src/` ever imports one.
 
+## Disclaimer
+
+This is an unofficial project, not affiliated with or endorsed by niceshops. The software is provided "as is", without warranty of any kind. You use it entirely at your own risk. The authors and contributors accept no responsibility or liability for any use of this package or its results, including requests sent to the Steve API, orders, cancellations, stock changes or other data written to your account, lost sales, fees or other costs. This applies to every published version of this package, past and future. Test against the sandbox first. The full terms are in [LICENSE](LICENSE) (MIT).
+
 ## Install
 
 From the public npm registry, no token or `.npmrc` needed:
