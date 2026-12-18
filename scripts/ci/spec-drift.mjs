@@ -94,8 +94,16 @@ export function summarize({ changedFiles: files, oasdiff, pinnedChangelog, liveC
       const change = normalise(raw, env)
       const key = [change.id, change.method, change.path, change.text].join('\u0000')
       const seen = byKey.get(key)
-      if (seen && seen.env !== env) seen.env = 'both'
-      else if (!seen) byKey.set(key, change)
+      if (!seen) {
+        byKey.set(key, change)
+        continue
+      }
+      if (seen.env !== env) seen.env = 'both'
+      // The same change at a higher level in the other environment decides the category.
+      if (change.level > seen.level) {
+        seen.level = change.level
+        seen.category = change.category
+      }
     }
   }
   const changes = [...byKey.values()]
@@ -166,6 +174,8 @@ function parseArgs(argv) {
   const args = {}
   for (let i = 0; i < argv.length; i += 2) {
     if (!known.has(argv[i])) throw new Error(`unknown argument ${argv[i]}`)
+    const value = argv[i + 1]
+    if (value === undefined || value.startsWith('--')) throw new Error(`${argv[i]} needs a value`)
     args[argv[i].slice(2)] = argv[i + 1]
   }
   if (!args['spec-dir'] || !args['live-dir']) throw new Error('--spec-dir and --live-dir are required')
