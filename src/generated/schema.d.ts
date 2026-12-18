@@ -1508,7 +1508,11 @@ export interface components {
         baseProductDraft: {
             /** @description Product number to be used for the final product */
             productNumber?: string;
-            /** @description Title of the Product */
+            /**
+             * @description Title of the Product.
+             *     The limit is lower than for products, because the contents (e.g. ", 75 ml") are appended to the title
+             *     when the product is created from the draft.
+             */
             productTitle?: string;
             /**
              * Format: float
