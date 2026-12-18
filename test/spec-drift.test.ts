@@ -169,6 +169,25 @@ describe('renderMarkdown', () => {
     expect(out).toContain('@​someone')
   })
 
+  it('keeps backticks and HTML in endpoints and change texts from altering the markdown', () => {
+    const out = renderMarkdown(
+      summarize({
+        changedFiles: ['openapi.json'],
+        oasdiff: {
+          prod: [{ id: 'endpoint-added', level: 1, operation: 'GET', path: '/x`<!--', text: 'closes </details> early' }],
+          sandbox: [],
+        },
+        pinnedChangelog,
+        liveChangelog: pinnedChangelog,
+      }),
+    )
+    const outside = out.slice(0, out.includes('~~~~text') ? out.indexOf('~~~~text') : undefined)
+    expect(outside).not.toContain('/x`')
+    expect(outside).not.toContain('<!--')
+    expect(outside.match(/<\/details>/g)?.length).toBe(1)
+    expect(outside).toContain("`GET /x'<!--`".replace('<!--', '&lt;!--'))
+  })
+
   it('says docs-only when the API did not change', () => {
     const docs = renderMarkdown(summarize({ changedFiles: ['changelog.md'], oasdiff: { prod: [], sandbox: [] }, pinnedChangelog, liveChangelog }))
     expect(docs).toContain('Docs-only')
@@ -263,6 +282,19 @@ describe('main', () => {
       })
       expect(main(['--spec-dir', 'pin', '--live-dir', 'live', '--oasdiff-prod', 'prod.json'], run.io)).toBe(0)
       expect(run.out).toEqual(['drift=true', 'breaking=false', 'docs_only=true'])
+    }
+  })
+
+  it('rejects a live changelog with no version entry (a maintenance page or an empty body)', () => {
+    for (const changelog of ['', '<html>maintenance</html>']) {
+      const run = io({
+        'pin/SHA256SUMS': '',
+        'pin/changelog.md': pinnedChangelog,
+        'live/openapi.json': spec,
+        'live/openapi.sandbox.json': spec,
+        'live/changelog.md': changelog,
+      })
+      expect(() => main(['--spec-dir', 'pin', '--live-dir', 'live'], run.io)).toThrow(/changelog\.md has no "## \[version\]" entry/)
     }
   })
 
