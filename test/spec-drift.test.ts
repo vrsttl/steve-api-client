@@ -91,6 +91,20 @@ describe('summarize', () => {
     expect(summary.changelog.map((e) => e.version)).toEqual(['v2.2026-12-16.stable'])
   })
 
+  it('keeps the higher severity when both environments report the same change', () => {
+    const info = [{ ...maxLengthDecreased[1] }]
+    const err = [{ ...maxLengthDecreased[1], level: 3 }]
+    for (const [prod, sandbox] of [
+      [info, err],
+      [err, info],
+    ]) {
+      const summary = summarize({ changedFiles: ['openapi.json'], oasdiff: { prod, sandbox }, pinnedChangelog, liveChangelog: pinnedChangelog })
+      expect(summary.changes).toHaveLength(1)
+      expect(summary.changes[0]).toMatchObject({ env: 'both', level: 3, category: 'breaking' })
+      expect(summary.breaking).toBe(true)
+    }
+  })
+
   it('keeps environment-specific changes apart and lists new endpoints separately', () => {
     const summary = summarize({
       changedFiles: ['openapi.json'],
@@ -231,5 +245,7 @@ describe('main', () => {
     const run = io({})
     expect(() => main(['--nope', 'x'], run.io)).toThrow(/unknown argument --nope/)
     expect(() => main(['--live-dir', 'live'], run.io)).toThrow(/--spec-dir and --live-dir are required/)
+    expect(() => main(['--spec-dir', 'pin', '--live-dir', 'live', '--markdown'], run.io)).toThrow(/--markdown needs a value/)
+    expect(() => main(['--spec-dir', 'pin', '--live-dir', 'live', '--json', '--markdown', 'x'], run.io)).toThrow(/--json needs a value/)
   })
 })
