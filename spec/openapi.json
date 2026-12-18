@@ -10646,9 +10646,9 @@
                         "type": "string"
                     },
                     "productTitle": {
-                        "description": "Title of the Product",
+                        "description": "Title of the Product.\nThe limit is lower than for products, because the contents (e.g. \", 75 ml\") are appended to the title\nwhen the product is created from the draft.",
                         "type": "string",
-                        "maxLength": 255
+                        "maxLength": 230
                     },
                     "contentsAmount": {
                         "description": "Amount of the product contents",

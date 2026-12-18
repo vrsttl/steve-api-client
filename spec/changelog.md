@@ -8,6 +8,14 @@ The published date in this changelog corresponds to the completion date of the d
 
 
 
+## [v2.2026-12-16.stable]
+
+### Changed
+
+- The maximum length of `productTitle` on `POST /product-draft` is now 230 characters (previously 255). The contents
+  (e.g. `, 75 ml`) are appended to the title when the product is created from the draft, and the result must not
+  exceed 255 characters. Longer titles are rejected with HTTP 400 and the error code `DATA_INVALID`.
+
 ## [v2.2026-11-26.stable]
 
 ### Added
