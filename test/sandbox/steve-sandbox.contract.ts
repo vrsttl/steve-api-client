@@ -37,21 +37,29 @@ const INBOUND_STATUSES = ['open', 'in_progress', 'completed', 'deleted']
  */
 const skipped: string[] = []
 
-async function readOrSkip(label: string, run: () => Promise<Result>): Promise<Result | undefined> {
+/** Vitest's context skip: marks the test skipped (never a silent pass). */
+type Skip = (note?: string) => never
+
+/** Runs a read; a 403 PERMISSIONS_MISSING or a 5xx is recorded and skips the test. */
+async function read<T>(skip: Skip, label: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } catch (err) {
     const status = (err as { httpStatus?: number }).httpStatus
-    if (status === 403 && String((err as Error).message).includes('PERMISSIONS_MISSING')) {
-      skipped.push(`${label} (403 PERMISSIONS_MISSING)`)
-      return undefined
-    }
-    if (status !== undefined && status >= 500) {
-      skipped.push(`${label} (HTTP ${status})`)
-      return undefined
-    }
-    throw err
+    let reason: string | undefined
+    if (status === 403 && String((err as Error).message).includes('PERMISSIONS_MISSING')) reason = '403 PERMISSIONS_MISSING'
+    else if (status !== undefined && status >= 500) reason = `HTTP ${status}`
+    if (!reason) throw err
+    skipped.push(`${label} (${reason})`)
+    return skip(`${label}: ${reason}`)
   }
+}
+
+/** The sandbox has no record to read this from: recorded and skipped, never a silent pass. */
+function need(skip: Skip, id: string | undefined, label: string): string {
+  if (id) return id
+  skipped.push(`${label} (no sandbox data)`)
+  return skip(`${label}: no sandbox data`)
 }
 const FAR_FUTURE = NOW + 3650 * DAY
 
@@ -61,7 +69,10 @@ function rows(data: unknown): Record<string, unknown>[] | undefined {
   return Array.isArray(inner) ? (inner as Record<string, unknown>[]) : undefined
 }
 
-/** A 2xx, or (when allowed) the 404 Steve uses for "nothing there". */
+/**
+ * A 2xx, or (when allowed) the 404 Steve uses for "nothing there". Only the operations in
+ * NOT_FOUND_AS_EMPTY (src/endpoints.ts) ever hand a 404 back; every other 404 throws.
+ */
 function expectAnswer(result: Result, emptyOk = false): Record<string, unknown>[] {
   const { status } = result.response
   if (emptyOk && status === 404) return []
@@ -109,74 +120,89 @@ afterAll(() => {
 })
 
 describe('Steve sandbox read contract', () => {
-  it('GET /order with a date-time window in Y-m-d\\TH:i:sP', async () => {
-    const result = await steve.api.GET('/order', {
-      params: {
-        query: {
-          'filter[shopCode]': steve.shopCode,
-          'filter[orderDateFrom]': steveDateTime(NOW - 365 * DAY),
-          'filter[orderDateTo]': steveDateTime(NOW),
-          page: 1,
-          pageSize: 20,
+  it('GET /order with a date-time window in Y-m-d\\TH:i:sP', async ({ skip }) => {
+    const result = await read(skip, 'GET /order', () =>
+      steve.api.GET('/order', {
+        params: {
+          query: {
+            'filter[shopCode]': steve.shopCode,
+            'filter[orderDateFrom]': steveDateTime(NOW - 365 * DAY),
+            'filter[orderDateTo]': steveDateTime(NOW),
+            page: 1,
+            pageSize: 20,
+          },
         },
-      },
-    })
+      }),
+    )
     ids.order = firstString(expectCollection(result), 'orderNumber')
   })
 
-  it('GET /order applies the date-time filter (a future window is empty)', async () => {
-    const result = await steve.api.GET('/order', {
-      params: {
-        query: { 'filter[shopCode]': steve.shopCode, 'filter[orderDateFrom]': steveDateTime(FAR_FUTURE), page: 1, pageSize: 5 },
-      },
-    })
+  it('GET /order applies the date-time filter (a future window is empty)', async ({ skip }) => {
+    const result = await read(skip, 'GET /order (future window)', () =>
+      steve.api.GET('/order', {
+        params: {
+          query: { 'filter[shopCode]': steve.shopCode, 'filter[orderDateFrom]': steveDateTime(FAR_FUTURE), page: 1, pageSize: 5 },
+        },
+      }),
+    )
     expect(expectCollection(result)).toEqual([])
   })
 
-  it('GET /order with the list filters orders tools send', async () => {
-    const result = await steve.api.GET('/order', {
-      params: { query: { 'filter[shopCode]': steve.shopCode, 'filter[status]': ORDER_STATUSES.join(','), 'filter[search]': 'pizza', page: 1, pageSize: 5 } },
-    })
+  it('GET /order with the list filters orders tools send', async ({ skip }) => {
+    const result = await read(skip, 'GET /order (list filters)', () =>
+      steve.api.GET('/order', {
+        params: {
+          query: { 'filter[shopCode]': steve.shopCode, 'filter[status]': ORDER_STATUSES.join(','), 'filter[search]': 'pizza', page: 1, pageSize: 5 },
+        },
+      }),
+    )
     expectCollection(result)
   })
 
-  it('GET /order/{orderNumber}', async () => {
-    if (!ids.order) return
-    const result = await steve.api.GET('/order/{orderNumber}', { params: { path: { orderNumber: ids.order } } })
-    expect((result.data as { orderNumber?: string }).orderNumber).toBe(ids.order)
+  it('GET /order/{orderNumber}', async ({ skip }) => {
+    const order = need(skip, ids.order, 'GET /order/{orderNumber}')
+    const result = await read(skip, 'GET /order/{orderNumber}', () =>
+      steve.api.GET('/order/{orderNumber}', { params: { path: { orderNumber: order } } }),
+    )
+    expect((result.data as { orderNumber?: string }).orderNumber).toBe(order)
   })
 
-  it('GET /delivery by order number and by delivered date (Y-m-d)', async () => {
-    const byDate = await steve.api.GET('/delivery', {
-      params: {
-        query: {
-          shopCode: steve.shopCode,
-          'filter[shipmentDeliveredDateFrom]': isoDate(NOW - 365 * DAY),
-          'filter[shipmentDeliveredDateTo]': isoDate(NOW),
-          page: 1,
-          pageSize: 20,
+  it('GET /delivery by delivered date (Y-m-d)', async ({ skip }) => {
+    const byDate = await read(skip, 'GET /delivery', () =>
+      steve.api.GET('/delivery', {
+        params: {
+          query: {
+            shopCode: steve.shopCode,
+            'filter[shipmentDeliveredDateFrom]': isoDate(NOW - 365 * DAY),
+            'filter[shipmentDeliveredDateTo]': isoDate(NOW),
+            page: 1,
+            pageSize: 20,
+          },
         },
-      },
-    })
-    const list = expectCollection(byDate, true)
-    ids.delivery = firstString(list, 'deliveryNumber')
-    if (ids.order) {
-      const deliveries = await steve.listDeliveriesByOrderNumbers([ids.order])
-      expect(Array.isArray(deliveries)).toBe(true)
-    }
+      }),
+    )
+    ids.delivery = firstString(expectCollection(byDate, true), 'deliveryNumber')
   })
 
-  it('GET /delivery/{deliveryNumber}/document/deliverySlipNote', async () => {
-    if (!ids.delivery) return
-    const result = await steve.api.GET('/delivery/{deliveryNumber}/document/{documentCode}', {
-      params: { path: { deliveryNumber: ids.delivery, documentCode: 'deliverySlipNote' }, query: { shopCode: steve.shopCode } },
-    })
-    expectAnswer(result, true)
+  it('GET /delivery by order number', async ({ skip }) => {
+    const order = need(skip, ids.order, 'GET /delivery (by order number)')
+    const deliveries = await read(skip, 'GET /delivery (by order number)', () => steve.listDeliveriesByOrderNumbers([order]))
+    expect(Array.isArray(deliveries)).toBe(true)
+  })
+
+  it('GET /delivery/{deliveryNumber}/document/deliverySlipNote', async ({ skip }) => {
+    const delivery = need(skip, ids.delivery, 'GET /delivery/{deliveryNumber}/document')
+    const result = await read(skip, 'GET /delivery/{deliveryNumber}/document', () =>
+      steve.api.GET('/delivery/{deliveryNumber}/document/{documentCode}', {
+        params: { path: { deliveryNumber: delivery, documentCode: 'deliverySlipNote' }, query: { shopCode: steve.shopCode } },
+      }),
+    )
+    expectAnswer(result)
   })
 
   // On 2026-12-18 the sandbox answered delivery-expense with HTTP 500 after about 61 s, for any
   // country or parcel: one long attempt on its own client, and a 5xx is reported as a skip.
-  it('GET /delivery-expense for a parcel to Austria', { timeout: 200_000 }, async () => {
+  it('GET /delivery-expense for a parcel to Austria', { timeout: 200_000 }, async ({ skip }) => {
     const slow = createSteveClient({
       env: 'sandbox',
       clientId: process.env.STEVE_SANDBOX_CLIENT_ID as string,
@@ -186,139 +212,166 @@ describe('Steve sandbox read contract', () => {
       timeoutMs: 180_000,
     })
     extraClients.push(slow)
-    const result = await readOrSkip('/delivery-expense', () =>
+    const result = await read(skip, '/delivery-expense', () =>
       slow.api.GET('/delivery-expense', {
         params: {
           query: { shopCode: steve.shopCode, countryCode: 'AT', zipCode: '1010', weight: 1000, length: 300, width: 200, height: 100, page: 1, pageSize: 100 },
         },
       }),
     )
-    if (result) expectCollection(result, true)
+    expectCollection(result)
   })
 
-  it('GET /delivery-service', async () => {
-    expectCollection(await steve.api.GET('/delivery-service', { params: { query: { page: 1, pageSize: 100 } } }))
+  it('GET /delivery-service', async ({ skip }) => {
+    expectCollection(await read(skip, 'GET /delivery-service', () => steve.api.GET('/delivery-service', { params: { query: { page: 1, pageSize: 100 } } })))
   })
 
-  it('GET /product with the filters product tools send', async () => {
-    const result = await steve.api.GET('/product', {
-      params: { query: { 'filter[shopCode]': steve.shopCode, page: 1, pageSize: 20 } },
-    })
+  it('GET /product with the filters product tools send', async ({ skip }) => {
+    const result = await read(skip, 'GET /product', () =>
+      steve.api.GET('/product', { params: { query: { 'filter[shopCode]': steve.shopCode, page: 1, pageSize: 20 } } }),
+    )
     ids.product = firstString(expectCollection(result, true), 'productNumber')
-    const filtered = await steve.api.GET('/product', {
-      params: { query: { 'filter[shopCode]': steve.shopCode, 'filter[search]': 'a', 'filter[productStatus]': '_all', page: 1, pageSize: 5 } },
-    })
+    const filtered = await read(skip, 'GET /product (filters)', () =>
+      steve.api.GET('/product', {
+        params: { query: { 'filter[shopCode]': steve.shopCode, 'filter[search]': 'a', 'filter[productStatus]': '_all', page: 1, pageSize: 5 } },
+      }),
+    )
     expectCollection(filtered, true)
   })
 
-  it('GET /product/{productNumber}', async () => {
-    if (!ids.product) return
-    const result = await steve.api.GET('/product/{productNumber}', { params: { path: { productNumber: ids.product } } })
-    expect((result.data as { productNumber?: string }).productNumber).toBe(ids.product)
+  it('GET /product/{productNumber}', async ({ skip }) => {
+    const product = need(skip, ids.product, 'GET /product/{productNumber}')
+    const result = await read(skip, 'GET /product/{productNumber}', () =>
+      steve.api.GET('/product/{productNumber}', { params: { path: { productNumber: product } } }),
+    )
+    expect((result.data as { productNumber?: string }).productNumber).toBe(product)
   })
 
-  it('GET /stock for known product numbers', async () => {
-    if (!ids.product) return
-    const stock = await steve.listStockByProductNumbers([ids.product])
+  it('GET /stock for known product numbers', async ({ skip }) => {
+    const product = need(skip, ids.product, 'GET /stock')
+    const stock = await read(skip, 'GET /stock', () => steve.listStockByProductNumbers([product]))
     expect(Array.isArray(stock)).toBe(true)
   })
 
-  it('GET /product/{productNumber}/journal and /product-journal with a Y-m-d window', async () => {
+  it('GET /product-journal with a Y-m-d window', async ({ skip }) => {
     const window = { 'filter[dateFrom]': isoDate(NOW - 90 * DAY), 'filter[dateTo]': isoDate(NOW) }
     expectCollection(
-      await steve.api.GET('/product-journal', { params: { query: { shopCode: steve.shopCode, ...window, page: 1, pageSize: 20 } } }),
-      true,
+      await read(skip, 'GET /product-journal', () =>
+        steve.api.GET('/product-journal', { params: { query: { shopCode: steve.shopCode, ...window, page: 1, pageSize: 20 } } }),
+      ),
     )
-    if (!ids.product) return
+  })
+
+  it('GET /product/{productNumber}/journal with a Y-m-d window', async ({ skip }) => {
+    const product = need(skip, ids.product, 'GET /product/{productNumber}/journal')
+    const window = { 'filter[dateFrom]': isoDate(NOW - 90 * DAY), 'filter[dateTo]': isoDate(NOW) }
     expectCollection(
-      await steve.api.GET('/product/{productNumber}/journal', {
-        params: { path: { productNumber: ids.product }, query: { shopCode: steve.shopCode, ...window, page: 1, pageSize: 20 } },
-      }),
-      true,
+      await read(skip, 'GET /product/{productNumber}/journal', () =>
+        steve.api.GET('/product/{productNumber}/journal', {
+          params: { path: { productNumber: product }, query: { shopCode: steve.shopCode, ...window, page: 1, pageSize: 20 } },
+        }),
+      ),
     )
   })
 
-  it('GET /product/{productNumber}/stock-check', async () => {
-    if (!ids.product) return
-    const result = await steve.api.GET('/product/{productNumber}/stock-check', {
-      params: { path: { productNumber: ids.product }, query: { shopCode: steve.shopCode, page: 1, pageSize: 20 } },
-    })
-    expectCollection(result, true)
+  it('GET /product/{productNumber}/stock-check', async ({ skip }) => {
+    const product = need(skip, ids.product, 'GET /product/{productNumber}/stock-check')
+    const result = await read(skip, 'GET /product/{productNumber}/stock-check', () =>
+      steve.api.GET('/product/{productNumber}/stock-check', {
+        params: { path: { productNumber: product }, query: { shopCode: steve.shopCode, page: 1, pageSize: 20 } },
+      }),
+    )
+    expectCollection(result)
   })
 
-  it('GET /product-draft with a Y-m-d window, then one draft', async () => {
-    const result = await steve.api.GET('/product-draft', {
-      params: {
-        query: {
-          'filter[shopCode]': steve.shopCode,
-          'filter[productDraftDateFrom]': isoDate(NOW - 365 * DAY),
-          'filter[productDraftDateTo]': isoDate(NOW),
-          page: 1,
-          pageSize: 20,
+  it('GET /product-draft with a Y-m-d window', async ({ skip }) => {
+    const result = await read(skip, 'GET /product-draft', () =>
+      steve.api.GET('/product-draft', {
+        params: {
+          query: {
+            'filter[shopCode]': steve.shopCode,
+            'filter[productDraftDateFrom]': isoDate(NOW - 365 * DAY),
+            'filter[productDraftDateTo]': isoDate(NOW),
+            page: 1,
+            pageSize: 20,
+          },
         },
-      },
-    })
-    const list = expectCollection(result, true)
-    const draft = list.find((row) => row.productDraftId !== undefined)
-    if (!draft) return
-    const one = await steve.api.GET('/product-draft/{productDraftId}', {
-      params: { path: { productDraftId: String(draft.productDraftId) }, query: { shopCode: steve.shopCode } },
-    })
+      }),
+    )
+    const draft = expectCollection(result).find((row) => row.productDraftId !== undefined)
+    ids.productDraft = draft ? String(draft.productDraftId) : undefined
+  })
+
+  it('GET /product-draft/{productDraftId}', async ({ skip }) => {
+    const draft = need(skip, ids.productDraft, 'GET /product-draft/{productDraftId}')
+    const one = await read(skip, 'GET /product-draft/{productDraftId}', () =>
+      steve.api.GET('/product-draft/{productDraftId}', { params: { path: { productDraftId: draft }, query: { shopCode: steve.shopCode } } }),
+    )
     expectAnswer(one)
   })
 
-  it.each([
+  it.for([
     ['/supplier', 'filter[shopCode]'],
     ['/brand', 'filter[shopCode]'],
     ['/manufacturer', 'filter[shopCode]'],
     ['/packaging', 'filter[shopCode]'],
     ['/product-unit', 'shopCode'],
     ['/country', 'shopCode'],
-  ] as const)('GET %s (master data for drafts and orders)', async (path, shopKey) => {
+  ] as const)('GET %s (master data for drafts and orders)', async ([path, shopKey], { skip }) => {
     const get = steve.api.GET as unknown as (p: string, init: object) => Promise<Result>
-    const result = await readOrSkip(path, () => get(path, { params: { query: { [shopKey]: steve.shopCode, page: 1, pageSize: 100 } } }))
-    if (result) expectCollection(result, true)
+    expectCollection(await read(skip, path, () => get(path, { params: { query: { [shopKey]: steve.shopCode, page: 1, pageSize: 100 } } })))
   })
 
-  it('GET /inbound-delivery with Y-m-d and date-time windows, then one delivery', async () => {
-    const result = await steve.api.GET('/inbound-delivery', {
-      params: {
-        query: {
-          'filter[shopCode]': steve.shopCode,
-          'filter[status]': INBOUND_STATUSES.join(','),
-          'filter[expectedDeliveryDateFrom]': isoDate(NOW - 365 * DAY),
-          'filter[expectedDeliveryDateTo]': isoDate(NOW + 365 * DAY),
-          'filter[createDateFrom]': steveDateTime(NOW - 730 * DAY),
-          'filter[createDateTo]': steveDateTime(NOW),
-          page: 1,
-          pageSize: 20,
+  it('GET /inbound-delivery with Y-m-d and date-time windows', async ({ skip }) => {
+    const result = await read(skip, 'GET /inbound-delivery', () =>
+      steve.api.GET('/inbound-delivery', {
+        params: {
+          query: {
+            'filter[shopCode]': steve.shopCode,
+            'filter[status]': INBOUND_STATUSES.join(','),
+            'filter[expectedDeliveryDateFrom]': isoDate(NOW - 365 * DAY),
+            'filter[expectedDeliveryDateTo]': isoDate(NOW + 365 * DAY),
+            'filter[createDateFrom]': steveDateTime(NOW - 730 * DAY),
+            'filter[createDateTo]': steveDateTime(NOW),
+            page: 1,
+            pageSize: 20,
+          },
         },
-      },
-    })
-    const number = firstString(expectCollection(result, true), 'inboundDeliveryNumber')
-    if (!number) return
-    const one = await steve.api.GET('/inbound-delivery/{inboundDeliveryNumber}', {
-      params: { path: { inboundDeliveryNumber: number } },
-    })
+      }),
+    )
+    ids.inbound = firstString(expectCollection(result), 'inboundDeliveryNumber')
+  })
+
+  it('GET /inbound-delivery/{inboundDeliveryNumber}', async ({ skip }) => {
+    const number = need(skip, ids.inbound, 'GET /inbound-delivery/{inboundDeliveryNumber}')
+    const one = await read(skip, 'GET /inbound-delivery/{inboundDeliveryNumber}', () =>
+      steve.api.GET('/inbound-delivery/{inboundDeliveryNumber}', { params: { path: { inboundDeliveryNumber: number } } }),
+    )
     expectAnswer(one)
   })
 
-  it('GET /report/clearing/orders with a Y-m-d window', async () => {
-    const result = await steve.api.GET('/report/clearing/orders', {
-      params: {
-        query: { 'filter[shopCode]': steve.shopCode, 'filter[dateFrom]': isoDate(NOW - 30 * DAY), 'filter[dateTo]': isoDate(NOW), page: 1, pageSize: 20 },
-      },
-    })
-    expectCollection(result, true)
+  it('GET /report/clearing/orders with a Y-m-d window', async ({ skip }) => {
+    const result = await read(skip, 'GET /report/clearing/orders', () =>
+      steve.api.GET('/report/clearing/orders', {
+        params: {
+          query: { 'filter[shopCode]': steve.shopCode, 'filter[dateFrom]': isoDate(NOW - 30 * DAY), 'filter[dateTo]': isoDate(NOW), page: 1, pageSize: 20 },
+        },
+      }),
+    )
+    expectCollection(result)
   })
 
-  it('GET /report/inventory-movements for last month', async () => {
-    const last = new Date(NOW - 31 * DAY)
-    const result = await steve.api.GET('/report/inventory-movements', {
-      params: {
-        query: { 'filter[shopCode]': steve.shopCode, 'filter[year]': last.getUTCFullYear(), 'filter[month]': last.getUTCMonth() + 1, page: 1, pageSize: 20 },
-      },
-    })
-    expectCollection(result, true)
+  it('GET /report/inventory-movements for the previous calendar month', async ({ skip }) => {
+    const now = new Date(NOW)
+    // Day 1 of the previous month in UTC (Date.UTC rolls month -1 back into December).
+    const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
+    const result = await read(skip, 'GET /report/inventory-movements', () =>
+      steve.api.GET('/report/inventory-movements', {
+        params: {
+          query: { 'filter[shopCode]': steve.shopCode, 'filter[year]': last.getUTCFullYear(), 'filter[month]': last.getUTCMonth() + 1, page: 1, pageSize: 20 },
+        },
+      }),
+    )
+    expectCollection(result)
   })
 })

@@ -138,7 +138,6 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
-      id-token: write
     env:
       MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'detect' }}
       ISSUE: ${{ inputs.issue }}

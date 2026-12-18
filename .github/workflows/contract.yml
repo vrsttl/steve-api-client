@@ -131,7 +131,12 @@ jobs:
             URL=$(gh issue create --title "Sandbox contract test failing" --label contract-failure --body-file "$BODY")
             ISSUE=$(grep -oE '[0-9]+$' <<<"$URL")
           fi
-          # Fix mode once per issue: skip when a fix branch for it already exists.
+          # Fix mode once per issue: skip when an earlier repair failed (fix-report labelled the
+          # issue needs-human-review) or a fix branch for it already exists.
+          if gh issue view "$ISSUE" --json labels --jq '.labels[].name' | grep -qx needs-human-review; then
+            echo "An earlier repair of issue #${ISSUE} needs a human; not dispatching again"
+            exit 0
+          fi
           if gh api --paginate "repos/${GH_REPO}/git/matching-refs/heads/spec/v" --jq '.[].ref' | grep -qE -- "-contract-${ISSUE}(-[0-9]+)?$"; then
             echo "A fix branch for issue #${ISSUE} already exists; not dispatching again"
             exit 0

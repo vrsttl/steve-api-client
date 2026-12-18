@@ -91,6 +91,17 @@ describe.each(AUTOMATION)('%s', (f) => {
   })
 })
 
+const AUTOMATION_FILES = ['spec-drift.yml', 'review-loop.yml']
+
+describe('jobs that run Claude', () => {
+  it.each(AUTOMATION_FILES)('%s gives them no OIDC token (claude-fix always gets github_token)', (f) => {
+    for (const [name, job] of Object.entries(wf(f).jobs)) {
+      if (!(job.steps ?? []).some((x) => x.uses?.endsWith('/actions/claude-fix'))) continue
+      expect(JSON.stringify(job.permissions), `${f}: ${name}`).not.toContain('id-token')
+    }
+  })
+})
+
 describe('the claude-fix action', () => {
   const settingsStep = action.runs.steps.find((s) => s.name === 'Choose the permission set') as Step
   const claudeStep = action.runs.steps.find((s) => s.uses?.startsWith('anthropics/claude-code-action@')) as Step
@@ -128,6 +139,13 @@ describe('the claude-fix action', () => {
     for (const broad of ['"Bash(git *)"', '"Bash(pnpm *)"', '"Bash(gh api repos/*)"']) expect(settingsStep.run).not.toContain(broad)
     expect(settingsStep.run).toContain('"Bash(pnpm test*)"')
     expect(settingsStep.run).toContain('"Bash(git commit *)"')
+  })
+
+  it('isolates commands Claude runs from the Claude token (subprocess scrub with bubblewrap)', () => {
+    expect(claudeStep.env?.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('1')
+    const install = action.runs.steps.find((x) => x.name === 'Install subprocess isolation')
+    expect(install?.run).toContain('bubblewrap socat')
+    expect(action.runs.steps.indexOf(install as Step)).toBeLessThan(action.runs.steps.indexOf(claudeStep))
   })
 
   it('passes only sandbox Steve variables to Claude', () => {
