@@ -18,3 +18,8 @@ export const executionNoResult = JSON.stringify([init])
 export const executionOddValues = JSON.stringify([
   { type: 'result', subtype: 'success | <b>x</b>', num_turns: '7', total_cost_usd: 'free' },
 ])
+
+export const executionSuccessWithError = JSON.stringify([
+  init,
+  { type: 'result', subtype: 'success', num_turns: 3, total_cost_usd: 0.05, is_error: true },
+])

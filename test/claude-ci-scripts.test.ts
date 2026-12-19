@@ -14,6 +14,7 @@ import {
   executionNoResult,
   executionOddValues,
   executionSuccess,
+  executionSuccessWithError,
 } from './fixtures/claude-usage.fixture.js'
 
 const scripts = join(import.meta.dirname, '..', '.github', 'scripts')
@@ -49,6 +50,12 @@ describe('claude-usage.sh', () => {
     expect(r.status).toBe(0)
     expect(r.summary).toContain('### Claude usage: Claude\n')
     expect(r.summary).toContain('| 12 | 0.4000 | error_max_turns |')
+  })
+
+  it('shows a run flagged is_error as an error even when its subtype says success', () => {
+    const r = usage(executionSuccessWithError)
+    expect(r.status).toBe(0)
+    expect(r.summary).toContain('| 3 | 0.0500 | error |')
   })
 
   it('never fails the job: a missing file, no result message or malformed JSON is reported as such', () => {
