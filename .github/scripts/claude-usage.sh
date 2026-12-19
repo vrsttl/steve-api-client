@@ -36,7 +36,9 @@ fi
 TURNS=$(jq -r 'if (.num_turns | type) == "number" then (.num_turns | floor | tostring) else "n/a" end' <<<"$RESULT")
 COST=$(jq -r 'if (.total_cost_usd | type) == "number" then .total_cost_usd else "n/a" end' <<<"$RESULT")
 if [ "$COST" != "n/a" ]; then COST=$(LC_ALL=C printf '%.4f' "$COST"); fi
-KIND=$(jq -r '.subtype // "" | if test("^[a-z_]{1,40}$") then . else "unknown" end' <<<"$RESULT")
+# A run the SDK flags is_error failed, even when its subtype still says success.
+KIND=$(jq -r 'if .is_error == true and .subtype == "success" then "error"
+  else (.subtype // "" | if test("^[a-z_]{1,40}$") then . else "unknown" end) end' <<<"$RESULT")
 
 printf '### Claude usage: %s\n\n| Turns | Cost (USD) | Result |\n| --- | --- | --- |\n| %s | %s | %s |\n' \
   "$LABEL" "$TURNS" "$COST" "$KIND" | emit

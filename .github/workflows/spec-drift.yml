@@ -265,8 +265,8 @@ jobs:
           max_turns: '20'
           allow_gh: 'false'
           system_prompt: >-
-            Keep the client in line with a changed Steve spec. Read exactly: the task summary under
-            ${{ runner.temp }}/task/, src/endpoints.ts, src/transport.ts, test/contract.test.ts and the
+            Keep the client in line with a changed Steve spec. Read exactly: the prepared inputs under
+            ${{ runner.temp }}/task/ (summary.md, summary.json and, in fix mode, issue.md), src/endpoints.ts, src/transport.ts, test/contract.test.ts and the
             README tables, plus the files a failing check names. Never read spec/openapi*.json or
             src/generated/ in full; use git diff for them. Stop once every numbered step in the task is
             done, not when the existing checks first pass.
