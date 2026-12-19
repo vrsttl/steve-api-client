@@ -268,7 +268,8 @@ jobs:
             Keep the client in line with a changed Steve spec. Read exactly: the task summary under
             ${{ runner.temp }}/task/, src/endpoints.ts, src/transport.ts, test/contract.test.ts and the
             README tables, plus the files a failing check names. Never read spec/openapi*.json or
-            src/generated/ in full; use git diff for them. Stop as soon as the checks are green.
+            src/generated/ in full; use git diff for them. Stop once every numbered step in the task is
+            done, not when the existing checks first pass.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           steve_sandbox_client_id: ${{ secrets.STEVE_SANDBOX_CLIENT_ID }}
